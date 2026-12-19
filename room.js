@@ -14,7 +14,7 @@
   // How long the table takes to show a finished trick, so the next move waits for it.
   function timing(speed) {
     const f = speed === 4 ? 0.45 : speed === 2 ? 0.7 : 1;
-    return { f, throwMs: 260 * f, spotMs: 850 * f, flyMs: 650 * f, bot: SPEED_MS[speed] || 1100 };
+    return { f, throwMs: 400 * f, spotMs: 850 * f, flyMs: 650 * f, bot: SPEED_MS[speed] || 1100 };
   }
 
   function cleanName(s, fallback) {

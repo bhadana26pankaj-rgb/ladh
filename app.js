@@ -88,7 +88,6 @@ function seg(id, attr, value, onPick) {
 /* ---------------- Solo ---------------- */
 $('bSolo').addEventListener('click', () => {
   seg('segSolo', 'n', ui.solo.n, v => { ui.solo.n = +v; });
-  seg('segSoloRule', 'free', ui.solo.free ? 1 : 0, v => { ui.solo.free = v === '1'; });
   seg('segSpeed', 'speed', ui.solo.speed, v => { ui.solo.speed = +v; });
   $('dSolo').showModal();
 });
@@ -103,7 +102,7 @@ function startSolo() {
   actx();
   ui.mode = 'solo';
   ui.host = new R.Host({
-    name: myName(), cap: ui.solo.n, speed: ui.solo.speed, rules: { freeChoice: ui.solo.free, immediateCut: true },
+    name: myName(), cap: ui.solo.n, speed: ui.solo.speed, rules: { freeChoice: false, immediateCut: true },
     send: () => {}, onLobby: () => {}, onEvent: onEvent
   });
   resetTable();
@@ -150,7 +149,7 @@ function createRoom(tries) {
     $('bCreate').disabled = false; $('bCreate').textContent = 'Create a room';
     ui.mode = 'host';
     ui.host = new R.Host({
-      name: myName(), cap: ui.cap, code, online: true, speed: 1,
+      name: myName(), cap: ui.cap, code, online: true, speed: 1, rules: { freeChoice: false, immediateCut: true },
       send: (id, msg) => { const c = conns[id]; if (c && c.open) try { c.send(msg); } catch (e) {} },
       onLobby: lobby => { ui.lobby = lobby; renderLobby(); voice.sync(); },
       onEvent: onEvent
@@ -239,10 +238,7 @@ function renderLobby() {
   }).join('');
   $('hostBox').hidden = !isHost;
   $('waitNote').hidden = isHost;
-  if (isHost) {
-    seg('segRule', 'free', lb.rules.freeChoice ? 1 : 0, v => ui.host.setRules({ freeChoice: v === '1' }));
-    $('bBots').disabled = !lb.seats.some(s => !s);
-  }
+  if (isHost) $('bBots').disabled = !lb.seats.some(s => !s);
   paintVoiceButtons();
 }
 $('lSeats').addEventListener('click', e => { const b = e.target.closest('[data-kick]'); if (b && ui.host) ui.host.removeSeat(+b.dataset.kick); });
@@ -353,7 +349,12 @@ function paintVoiceButtons() {
   const b = $('bVoiceLobby');
   b.textContent = !voice.stream ? '🎤 Join voice chat' : voice.on ? '🎤 Mic on (tap to mute)' : '🔇 Mic muted (tap to talk)';
   const d = document.querySelector('[data-dock=mic]');
-  if (d) { d.className = 'db ' + (voice.stream ? (voice.on ? 'live' : 'off') : ''); d.innerHTML = '<i>' + (voice.stream && !voice.on ? '🔇' : '🎤') + '</i>' + (!voice.stream ? 'Join voice' : voice.on ? 'Mic on' : 'Muted'); }
+  if (d) {
+    d.className = 'ib ' + (voice.stream ? (voice.on ? 'live' : 'off') : '');
+    d.textContent = voice.stream && !voice.on ? '🔇' : '🎤';
+    d.setAttribute('aria-label', !voice.stream ? 'Join voice chat' : voice.on ? 'Mic on, tap to mute' : 'Mic muted, tap to talk');
+    d.title = d.getAttribute('aria-label');
+  }
 }
 $('bVoiceLobby').addEventListener('click', () => voice.start());
 
@@ -396,15 +397,15 @@ async function pump() {
       ui.view = view; ui.shown = view.trick.slice(); ui.sent = false;
       renderGame();
     } else {
-      const from = (ev.p === ui.view.me && document.querySelector('#me [data-card="' + ev.card.s + ev.card.r + '"]')) || seatEl(ev.p);
-      const fromRect = from && from.getBoundingClientRect();
+      const from = (ev.p === ui.view.me && (ui.dropRect || document.querySelector('#me [data-card="' + ev.card.s + ev.card.r + '"]'))) || seatEl(ev.p);
+      const fromRect = from && (from.getBoundingClientRect ? from.getBoundingClientRect() : from); ui.dropRect = null;
       badge(ev.p, (ev.cut ? 'CUTS WITH ' : 'THROWS ') + L.cardLabel(ev.card), ev.cut ? 'cut' : '', 2500);
       ev.cut ? sfx.cut() : sfx.throw();
       if (ev.type === 'play') {
         ui.view = view; ui.shown = view.trick.slice(); ui.sent = false;
         renderGame(); flyIn(fromRect, f);
         if (view.current === view.me && !view.over) sfx.turn();
-        await wait(260 * f);
+        await wait(400 * f);
       } else {
         // Show the full trick first, with the last card thrown, then settle it.
         const r = ev.result, temp = JSON.parse(JSON.stringify(ui.view));
@@ -413,7 +414,7 @@ async function pump() {
         temp.legal = []; temp.current = -1;
         ui.view = temp; ui.shown = r.cards; ui.sent = true;
         renderGame(); flyIn(fromRect, f);
-        await wait(260 * f);
+        await wait(400 * f);
         ui.banner = r.cut
           ? { cut: true, text: 'THULLA!', sub: shortName(r.collector, view) + ' picks up ' + r.cards.length + ' cards' }
           : { cut: false, text: 'Clean round', sub: r.cards.length + ' cards thrown away' };
@@ -452,7 +453,7 @@ function flyIn(from, f) {
   const to = el.getBoundingClientRect();
   const dx = from.left + from.width / 2 - (to.left + to.width / 2), dy = from.top + from.height / 2 - (to.top + to.height / 2);
   el.animate([{ transform: 'translate(' + dx + 'px,' + dy + 'px)' }, { transform: 'none' }],
-    { duration: Math.max(180, 300 * f), easing: 'ease-out' });
+    { duration: Math.max(220, 400 * f), easing: 'cubic-bezier(.22,.61,.36,1)' });
 }
 function flyOut(target, dur) {
   if (!target || reduced()) return;
@@ -461,7 +462,7 @@ function flyOut(target, dur) {
     const r = c.getBoundingClientRect();
     const dx = t.left + t.width / 2 - (r.left + r.width / 2), dy = t.top + t.height / 2 - (r.top + r.height / 2);
     c.animate([{ transform: 'none', opacity: 1 }, { transform: 'translate(' + dx + 'px,' + dy + 'px)', opacity: 0 }],
-      { duration: dur, easing: 'ease-in', fill: 'forwards' });
+      { duration: dur, easing: 'cubic-bezier(.55,0,.45,1)', fill: 'forwards' });
   });
 }
 
@@ -475,28 +476,17 @@ function renderGame() {
   repaintSeats(); renderCenter(); renderMe(); renderDock(); renderOver();
 }
 
-function seatPositions(k) {
-  // k opponents around the table from your left, over the top, to your right.
-  const out = [];
-  for (let j = 0; j < k; j++) {
-    const a = Math.PI - (j + 1) * Math.PI / (k + 1);
-    out.push({ x: 50 + 47 * Math.cos(a), y: 54 - 58 * Math.sin(a) });
-  }
-  return out;
-}
-
 function repaintSeats() {
   const v = ui.view; if (!v) { if (!$('sLobby').hidden) renderLobby(); return; }
   const others = []; for (let k = 1; k < v.n; k++) others.push((v.me + k) % v.n);
-  const pos = seatPositions(others.length);
   $('seatsEl').innerHTML = others.map((i, j) => {
     const p = v.players[i], turn = !v.over && v.current === i && !ui.banner;
     const b = ui.badges[i];
     const lob = ui.lobby && ui.lobby.seats[i];
     const mic = ui.mode === 'solo' ? '' : micIcon(lob ? lob.mic : p.mic, voice.mutedSeat(i));
-    const status = p.out ? '<span class="cnt safe">Safe #' + p.place + '</span>' : '<span class="cnt"><i></i>' + p.count + ' cards</span>';
+    const status = p.out ? '<span class="cnt safe">Safe</span>' : '<span class="cnt"><i></i>' + p.count + '</span>';
     const gone = !p.connected && p.kind === 'human' ? ' (left)' : '';
-    return '<button class="seat' + (p.out ? ' out' : '') + '" data-seat="' + i + '" style="left:' + pos[j].x + '%;top:' + pos[j].y + '%" aria-label="' + esc(p.name + ', ' + (p.out ? 'safe' : p.count + ' cards')) + '">' +
+    return '<button class="seat' + (p.out ? ' out' : '') + '" data-seat="' + i + '" aria-label="' + esc(p.name + ', ' + (p.out ? 'safe' : p.count + ' cards')) + '">' +
       (b ? '<span class="badge ' + b.kind + '">' + esc(b.text) + '</span>' : '') +
       '<span class="av' + (turn ? ' turn' : '') + (voice.talking(i) ? ' talk' : '') + '" style="background:' + p.color + '">' + initial(p.name) + mic + '</span>' +
       '<span class="nm">' + esc(p.name.replace(' (bot)', '')) + gone + '</span>' + status + '</button>';
@@ -543,18 +533,17 @@ function renderMe() {
   else if (turn) {
     go = true;
     if (!ui.shown.length) line = v.first ? 'Your turn: play A♠ to start' : 'Your turn: play any card';
-    else if (v.rules.freeChoice) line = 'Your turn: play any card';
     else {
       const lead = ui.shown[0].card.s;
-      line = v.hand.some(c => c.s === lead) ? 'Your turn: play a ' + L.SUIT_SYM[lead] + ' card' : 'No ' + L.SUIT_SYM[lead] + '? Play any card (Thulla!)';
+      line = v.hand.some(c => c.s === lead) ? 'Your turn: play a ' + L.SUIT_SYM[lead] + ' card' : 'No ' + L.SUIT_SYM[lead] + '? Play any card';
     }
   } else line = v.current < 0 ? '' : 'Waiting for ' + esc(shortName(v.current)) + '…';
   const ok = c => legal.some(x => x.s === c.s && x.r === c.r);
   const cards = v.hand.map(c => cardHTML(c, ok(c) ? 'ok' : '', true));
   const rows = cards.length > 13 ? [cards.slice(0, Math.ceil(cards.length / 2)), cards.slice(Math.ceil(cards.length / 2))] : [cards];
   $('me').innerHTML =
-    '<div class="mebar"><span class="av" style="background:' + p.color + ';width:34px;height:34px;font-size:15px">' + initial(p.name) + '</span><span class="nm">You</span>' +
-    (p.out ? '' : '<span class="cnt"><i></i>' + v.hand.length + ' cards</span>') + '<span class="turnline' + (go ? ' go' : '') + '">' + line + '</span></div>' +
+    '<div class="mebar"><span class="av" style="background:' + p.color + ';width:30px;height:30px;font-size:14px">' + initial(p.name) + '</span>' +
+    (p.out ? '' : '<span class="cnt"><i></i>' + v.hand.length + '</span>') + '<span class="turnline' + (go ? ' go' : '') + '">' + line + '</span></div>' +
     '<div class="hand' + (go ? ' active' : '') + '" role="group" aria-label="Your cards">' + rows.map(r => '<div class="hrow">' + r.join('') + '</div>').join('') + '</div>';
   const mb = ui.badges[v.me]; if (mb) $('me').insertAdjacentHTML('afterbegin', '<span class="badge ' + mb.kind + '">' + esc(mb.text) + '</span>');
   fitHand();
@@ -574,15 +563,52 @@ function fitHand() {
 }
 addEventListener('resize', fitHand);
 
-$('me').addEventListener('click', e => {
-  const b = e.target.closest('.card.ok'); if (!b || !myTurn()) return;
-  const v = ui.view, c = v.hand.find(x => x.s + x.r === b.dataset.card); if (!c) return;
+function playEl(b) {
+  if (!myTurn()) return false;
+  const v = ui.view, c = v.hand.find(x => x.s + x.r === b.dataset.card); if (!c) return false;
   ui.sent = true;
   b.classList.remove('ok');
   clearTimeout(ui.sentT);
-  ui.sentT = setTimeout(() => { if (ui.sent && myTurn() === false && ui.view && ui.view.current === ui.view.me) { ui.sent = false; renderMe(); } }, 4000);
+  ui.sentT = setTimeout(() => { if (ui.sent && ui.view && ui.view.current === ui.view.me && !ui.view.over) { ui.sent = false; renderMe(); } }, 4000);
   if (ui.mode === 'client') ui.client.play(c); else ui.host.act(v.me, c);
+  return true;
+}
+// Tap a lifted card, or drag it up onto the play area.
+let drag = null;
+$('me').addEventListener('pointerdown', e => {
+  const b = e.target.closest('.card.ok'); if (!b || !myTurn() || drag) return;
+  drag = { b, id: e.pointerId, x: e.clientX, y: e.clientY, moved: false };
+  try { b.setPointerCapture(e.pointerId); } catch (err) {}
 });
+$('me').addEventListener('pointermove', e => {
+  if (!drag || e.pointerId !== drag.id) return;
+  const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+  if (!drag.moved && Math.hypot(dx, dy) < 8) return;
+  drag.moved = true;
+  drag.b.classList.add('drag');
+  drag.b.style.transform = 'translate(' + dx + 'px,' + (dy - 16) + 'px) scale(1.08)';
+  const r = $('center').getBoundingClientRect();
+  $('center').classList.toggle('drop', e.clientY < r.bottom + 10);
+  e.preventDefault();
+});
+function endDrag(e, cancelled) {
+  if (!drag || e.pointerId !== drag.id) return;
+  const d = drag; drag = null;
+  const over = $('center').classList.contains('drop');
+  $('center').classList.remove('drop');
+  if (!d.moved) { if (!cancelled) playEl(d.b); return; }
+  if (!cancelled && over) {
+    ui.dropRect = d.b.getBoundingClientRect();
+    if (playEl(d.b)) return;
+    ui.dropRect = null;
+  }
+  d.b.classList.remove('drag');
+  d.b.style.transform = '';
+}
+$('me').addEventListener('pointerup', e => endDrag(e, false));
+$('me').addEventListener('pointercancel', e => endDrag(e, true));
+// Keyboard: Enter or Space on a focused card plays it.
+$('me').addEventListener('click', e => { if (e.detail !== 0) return; const b = e.target.closest('.card.ok'); if (b) playEl(b); });
 $('me').addEventListener('keydown', e => {
   if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
   const list = [...$('me').querySelectorAll('.card.ok')]; if (!list.length) return;
@@ -593,12 +619,12 @@ $('me').addEventListener('keydown', e => {
 
 function renderDock() {
   const items = ui.mode === 'solo'
-    ? [['sound', ui.sound ? '🔊' : '🔈', ui.sound ? 'Sound on' : 'Sound off'], ['new', '🔄', 'New game'], ['help', '❓', 'Rules'], ['leave', '⏻', 'Leave']]
-    : [['mic', '🎤', 'Join voice'], ['voices', '🔊', 'Voices'], ['help', '❓', 'Rules'], ['leave', '⏻', 'Leave']];
-  $('dock').innerHTML = items.map(([k, i, t]) => '<button class="db' + (k === 'leave' ? ' warn' : '') + '" data-dock="' + k + '"><i>' + i + '</i>' + t + '</button>').join('');
+    ? [['sound', ui.sound ? '🔊' : '🔈', ui.sound ? 'Sound on' : 'Sound off'], ['new', '🔄', 'New game'], ['help', '?', 'How to play'], ['leave', '✕', 'Leave game']]
+    : [['mic', '🎤', 'Join voice chat'], ['voices', '👥', 'Voices'], ['help', '?', 'How to play'], ['leave', '✕', 'Leave room']];
+  $('topBtns').innerHTML = items.map(([k, i, t]) => '<button class="ib' + (k === 'leave' ? ' warn' : '') + '" data-dock="' + k + '" aria-label="' + t + '" title="' + t + '">' + i + '</button>').join('');
   paintVoiceButtons();
 }
-$('dock').addEventListener('click', e => {
+$('topBtns').addEventListener('click', e => {
   const b = e.target.closest('[data-dock]'); if (!b) return;
   const k = b.dataset.dock;
   if (k === 'sound') { ui.sound = !ui.sound; store.sound = ui.sound; save(); renderDock(); }
@@ -627,7 +653,6 @@ function renderOver() {
 
 /* ---------------- Dialogs ---------------- */
 $('bHowHome').addEventListener('click', () => $('dHow').showModal());
-$('bHowGame').addEventListener('click', () => $('dHow').showModal());
 $('howClose').addEventListener('click', () => $('dHow').close());
 $('bPile').addEventListener('click', () => {
   const d = ui.view ? ui.view.discard : [];
