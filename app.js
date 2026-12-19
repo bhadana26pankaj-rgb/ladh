@@ -50,6 +50,7 @@ const sfx = {
   clean: () => { tone(784, 0, 0.25); tone(1046, 0.1, 0.35); },
   collect: () => { for (let i = 0; i < 6; i++) swish(i * 0.05, 0.05); },
   turn: () => tone(880, 0, 0.12, 'triangle', 0.08),
+  thud: () => { tone(90, 0, 0.22, 'sine', 0.3); tone(60, 0.02, 0.3, 'sine', 0.25); swish(0, 0.06); },
   out: () => [523, 659, 784, 1046].forEach((f, i) => tone(f, i * 0.08, 0.25, 'triangle', 0.1)),
   over: () => [392, 330, 262, 196].forEach((f, i) => tone(f, i * 0.16, 0.35, 'triangle', 0.12))
 };
@@ -438,7 +439,9 @@ async function pump() {
         if (r.newlyOut.length) sfx.out();
         if (view.over) sfx.over();
         else if (view.current === view.me) sfx.turn();
+        if (view.over && view.loser >= 0) ui.stamping = true;
         renderGame();
+        if (ui.stamping) { await stamp(view.loser); ui.stamping = false; renderOver(); }
       }
     }
   } finally {
@@ -453,6 +456,25 @@ function badgeHTML(b) {
   if (b.card) return '<span class="badge ' + b.kind + '" aria-label="' + esc(b.text) + '">' + cardHTML(b.card) + '</span>';
   return '<span class="badge ' + b.kind + '">' + esc(b.text) + '</span>';
 }
+// Rubber stamp slammed onto the Ladh's spot at the end of a game.
+async function stamp(seat) {
+  const app = $('app'), target = seatEl(seat);
+  if (!target) return;
+  const a = app.getBoundingClientRect(), r = target.getBoundingClientRect();
+  const el = document.createElement('div');
+  el.className = 'stamp';
+  el.setAttribute('role', 'img');
+  el.setAttribute('aria-label', 'Ladh, approved by Major');
+  el.innerHTML = '<b>LADH</b><small>Approved by Major</small>';
+  const x = Math.min(Math.max(r.left + r.width / 2 - a.left, 100), a.width - 100);
+  const y = Math.min(Math.max(r.top + r.height / 2 - a.top, 70), a.height - 70);
+  el.style.left = x + 'px'; el.style.top = y + 'px';
+  app.appendChild(el);
+  setTimeout(() => { sfx.thud(); if (navigator.vibrate) try { navigator.vibrate(40); } catch (e) {} }, 230);
+  await wait(reduced() ? 1200 : 2300);
+  el.remove();
+}
+
 function badge(seat, text, kind, ms, card) {
   const b = { text, kind, card };
   ui.badges[seat] = b;
@@ -653,7 +675,7 @@ $('topBtns').addEventListener('click', e => {
 
 function renderOver() {
   const v = ui.view, o = $('over');
-  if (!v.over || ui.banner || ui.queue.length) { o.hidden = true; return; }
+  if (!v.over || ui.banner || ui.queue.length || ui.stamping) { o.hidden = true; return; }
   o.hidden = false;
   const name = i => i === v.me ? 'You' : v.players[i].name.replace(' (bot)', '');
   const m = v.match;
