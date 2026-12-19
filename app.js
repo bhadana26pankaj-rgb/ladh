@@ -257,7 +257,9 @@ $('bShare').addEventListener('click', async () => {
 
 /* ---------------- Voice chat (peer to peer) ---------------- */
 const voice = {
-  stream: null, on: false, calls: {}, audios: {}, muted: new Set(), levels: {}, loop: 0,
+  stream: null, on: false, calls: {}, audios: {}, muted: new Set(), levels: {}, loop: 0, deaf: false,
+  silenced(id) { return this.deaf || this.muted.has(id); },
+  setHear(on) { this.deaf = !on; for (const id in this.audios) this.audios[id].muted = this.silenced(id); paintVoiceButtons(); repaintSeats(); },
   peers() {
     // Everyone else in the room who is a real person, with their seat.
     const lb = ui.lobby; if (!lb || !peer) return [];
@@ -308,12 +310,12 @@ const voice = {
   play(id, stream) {
     let a = this.audios[id];
     if (!a) { a = document.createElement('audio'); a.autoplay = true; a.playsInline = true; document.body.appendChild(a); this.audios[id] = a; }
-    a.srcObject = stream; a.muted = this.muted.has(id);
+    a.srcObject = stream; a.muted = this.silenced(id);
     a.play().catch(() => toast('Tap anywhere to hear the others'));
     this.watch(id, stream);
   },
   drop(id) { const a = this.audios[id]; if (a) { a.srcObject = null; a.remove(); } delete this.audios[id]; delete this.calls[id]; delete this.levels[id]; },
-  toggleMute(id) { this.muted.has(id) ? this.muted.delete(id) : this.muted.add(id); const a = this.audios[id]; if (a) a.muted = this.muted.has(id); renderVoiceList(); repaintSeats(); },
+  toggleMute(id) { this.muted.has(id) ? this.muted.delete(id) : this.muted.add(id); const a = this.audios[id]; if (a) a.muted = this.silenced(id); renderVoiceList(); repaintSeats(); },
   watch(id, stream) {
     const a = actx(); if (!a) return;
     try {
@@ -328,7 +330,7 @@ const voice = {
     for (const id in this.levels) {
       const l = this.levels[id]; l.an.getByteTimeDomainData(l.buf);
       let sum = 0; for (const v of l.buf) sum += (v - 128) * (v - 128);
-      const talk = Math.sqrt(sum / l.buf.length) > 7 && !(id === 'me' && !this.on) && !this.muted.has(id);
+      const talk = Math.sqrt(sum / l.buf.length) > 7 && !(id === 'me' && !this.on) && !(id !== 'me' && this.silenced(id));
       if (talk !== l.talk) { l.talk = talk; changed = true; }
     }
     if (changed) repaintSeats();
@@ -344,7 +346,7 @@ const voice = {
     if (this.stream) this.stream.getTracks().forEach(t => t.stop());
     clearInterval(this.loop);
     Object.assign(this, { stream: null, on: false, calls: {}, audios: {}, levels: {}, loop: 0, called: new Set() });
-    this.muted = new Set();
+    this.muted = new Set(); this.deaf = false;
   }
 };
 document.addEventListener('click', () => { Object.values(voice.audios).forEach(a => { if (a.paused) a.play().catch(() => {}); }); }, true);
@@ -363,11 +365,20 @@ function paintVoiceButtons() {
   const live = !!(voice.stream && voice.on);
   setTg($('bVoiceLobby'), live, live ? 'ON' : 'OFF');
   $('voiceLbl').textContent = !voice.stream ? '🎤 Voice chat' : voice.on ? '🎤 Voice chat: mic on' : '🔇 Voice chat: muted';
-  const mb = document.querySelector('[data-dock=mic]');
+  const mb = document.querySelector('#me [data-mv=mic]');
   if (mb) {
-    mb.className = live ? 'live' : voice.stream ? 'muted' : 'muted';
+    mb.className = 'rx vb ' + (live ? 'live' : 'off');
     mb.innerHTML = svg('mic', live ? '' : ICON.slash);
-    mb.setAttribute('aria-label', !voice.stream ? 'Voice chat off, tap to join' : voice.on ? 'Mic on, tap to mute' : 'Mic off, tap to talk');
+    mb.setAttribute('aria-pressed', live);
+    mb.setAttribute('aria-label', !voice.stream ? 'Your mic is off, tap to talk' : voice.on ? 'Your mic is on, tap to mute' : 'Your mic is off, tap to talk');
+  }
+  const sb = document.querySelector('#me [data-mv=spk]');
+  if (sb) {
+    const hear = !voice.deaf;
+    sb.className = 'rx vb ' + (hear ? 'live' : 'off');
+    sb.innerHTML = svg('sound', hear ? '' : ICON.slash);
+    sb.setAttribute('aria-pressed', hear);
+    sb.setAttribute('aria-label', hear ? 'You hear the other players, tap to mute them' : 'Other players muted, tap to hear them');
   }
 }
 $('bVoiceLobby').addEventListener('click', () => voice.start());
@@ -677,14 +688,18 @@ function renderMe() {
   const ok = c => legal.some(x => x.s === c.s && x.r === c.r);
   const cards = v.hand.map(c => cardHTML(c, ok(c) ? 'ok' : '', true));
   const rows = cards.length > 13 ? [cards.slice(0, Math.ceil(cards.length / 2)), cards.slice(Math.ceil(cards.length / 2))] : [cards];
-  const reacts = v.over ? '' : '<div class="reacts" role="group" aria-label="Send a reaction">' +
-    REACTS.map((em, i) => '<button type="button" class="rx" data-rx="' + i + '" aria-label="React ' + em + '">' + em + '</button>').join('') + '</div>';
+  const online = ui.mode !== 'solo';
+  const reacts = v.over && !online ? '' : '<div class="reacts">' +
+    (online ? '<button type="button" class="rx vb" data-mv="mic"></button>' : '') +
+    (v.over ? '' : '<span class="rxset" role="group" aria-label="Send a reaction">' + REACTS.map((em, i) => '<button type="button" class="rx" data-rx="' + i + '" aria-label="React ' + em + '">' + em + '</button>').join('') + '</span>') +
+    (online ? '<button type="button" class="rx vb" data-mv="spk"></button>' : '') + '</div>';
   $('me').innerHTML = reacts +
     '<div class="mebar"><span class="av" style="background:' + p.color + ';width:30px;height:30px;font-size:14px">' + initial(p.name) + '</span>' +
     (p.out ? '' : '<span class="cnt"><i></i>' + v.hand.length + '</span>') + '<span class="turnline' + (go ? ' go' : '') + '">' + line + '</span></div>' +
     '<div class="hand' + (go ? ' active' : '') + '" role="group" aria-label="Your cards">' + rows.map(r => '<div class="hrow">' + r.join('') + '</div>').join('') + '</div>';
   const mb = ui.badges[v.me]; if (mb) $('me').insertAdjacentHTML('afterbegin', badgeHTML(mb));
   fitHand();
+  paintVoiceButtons();
   $('me').querySelectorAll('.card').forEach(b => {
     if (!b.classList.contains('ok')) { b.setAttribute('aria-disabled', 'true'); b.tabIndex = -1; }
   });
@@ -713,7 +728,15 @@ function playEl(b) {
 }
 // Tap a lifted card, or drag it up onto the play area.
 let drag = null;
-$('me').addEventListener('click', e => { const r = e.target.closest('.rx'); if (r) sendReact(+r.dataset.rx); });
+$('me').addEventListener('click', e => {
+  const m = e.target.closest('[data-mv]');
+  if (m) {
+    if (m.dataset.mv === 'mic') voice.start();
+    else { voice.setHear(voice.deaf); toast(voice.deaf ? 'Other players muted' : 'You can hear the other players'); }
+    return;
+  }
+  const r = e.target.closest('[data-rx]'); if (r) sendReact(+r.dataset.rx);
+});
 $('me').addEventListener('pointerdown', e => {
   const b = e.target.closest('.card.ok'); if (!b || !myTurn() || drag) return;
   drag = { b, id: e.pointerId, x: e.clientX, y: e.clientY, moved: false };
@@ -771,11 +794,7 @@ const ICON = {
 const svg = (name, extra) => '<svg viewBox="0 0 24 24" aria-hidden="true">' + ICON[name] + (extra || '') + '</svg>';
 
 function renderDock() {
-  const solo = ui.mode === 'solo';
-  const first = solo
-    ? '<button data-dock="sound" class="' + (ui.sound ? '' : 'muted') + '" aria-label="' + (ui.sound ? 'Sound on, tap to mute' : 'Sound off, tap to turn on') + '">' + svg('sound', ui.sound ? '' : ICON.slash) + '</button>'
-    : '<button data-dock="mic" aria-label="Voice chat"></button>';
-  $('topBtns').innerHTML = first +
+  $('topBtns').innerHTML =
     '<button data-dock="score" aria-label="Scorecard">' + svg('score') + '</button>' +
     '<button data-dock="more" aria-label="More options" aria-haspopup="true">' + svg('more') + '</button>';
   paintVoiceButtons();
@@ -784,7 +803,7 @@ function openMenu() {
   const solo = ui.mode === 'solo';
   const items = [];
   if (!solo) items.push(['players', 'players', 'Players and voices']);
-  if (!solo) items.push(['sound', 'sound', ui.sound ? 'Turn sound off' : 'Turn sound on']);
+  items.push(['sound', 'sound', ui.sound ? 'Turn game sounds off' : 'Turn game sounds on']);
   if (ui.mode !== 'client') items.push(['new', 'restart', 'Restart match']);
   items.push(['rules', 'rules', 'How to play']);
   if (!solo && ui.view && ui.view.code) items.push(['copy', 'copy', 'Copy room code']);
