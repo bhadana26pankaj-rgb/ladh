@@ -1,0 +1,235 @@
+/* Ladh table controller: runs a game for a set of seats (you, friends, bots).
+   No DOM and no networking here, so it can be tested in Node.
+   - Host: owns the real game. Used for solo play and for hosting an online room.
+   - Client: a friend's copy, which only ever sees its own hand. */
+(function (root) {
+  'use strict';
+  const L = root.Ladh || (typeof require !== 'undefined' ? require('./engine.js') : null);
+
+  const COLORS = ['#3f8f4f', '#3b7dd8', '#c0612b', '#7b4fb5', '#2f8a7a', '#b8406a'];
+  const BOT_NAMES = ['Asha', 'Vikram', 'Meera', 'Kabir', 'Zoya', 'Arjun'];
+  const SPEED_MS = { 1: 1100, 2: 600, 4: 250 };
+  const plainCard = c => ({ s: c.s, r: c.r });
+
+  // How long the table takes to show a finished trick, so the next move waits for it.
+  function timing(speed) {
+    const f = speed === 4 ? 0.45 : speed === 2 ? 0.7 : 1;
+    return { f, throwMs: 260 * f, spotMs: 850 * f, flyMs: 650 * f, bot: SPEED_MS[speed] || 1100 };
+  }
+
+  function cleanName(s, fallback) {
+    s = String(s == null ? '' : s).replace(/[\u0000-\u001f<>]/g, '').trim().slice(0, 16);
+    return s || fallback;
+  }
+
+  // What one seat is allowed to see.
+  function buildView(g, seat, seats, extra) {
+    return Object.assign({
+      me: seat,
+      n: g.n,
+      players: g.players.map((p, i) => ({
+        name: p.name, count: p.hand.length, out: p.out, place: p.place,
+        kind: seats[i].kind, connected: seats[i].connected !== false, mic: seats[i].mic || 'none', color: COLORS[i]
+      })),
+      hand: seat >= 0 ? g.players[seat].hand.map(plainCard) : [],
+      legal: seat >= 0 ? L.legalMoves(g, seat).map(plainCard) : [],
+      current: g.current,
+      handNo: g.hand,
+      first: g.first,
+      leadSuit: g.leadSuit,
+      trick: g.trick.map(t => ({ p: t.p, card: plainCard(t.card), cut: !!t.cut })),
+      discard: g.discard.map(plainCard),
+      over: g.over,
+      loser: g.loser,
+      finished: g.finished.slice(),
+      rules: Object.assign({}, g.rules)
+    }, extra || {});
+  }
+
+  class Host {
+    /* opts: { name, cap, code, online, rules:{freeChoice, immediateCut}, speed,
+               send(connId, msg), onLobby(lobby), onEvent(ev, view), onError(text) } */
+    constructor(opts) {
+      this.o = opts;
+      this.code = opts.code || '';
+      this.cap = opts.cap || 4;
+      this.rules = Object.assign({ freeChoice: false, immediateCut: true }, opts.rules || {});
+      this.speed = opts.speed || 1;
+      this.seats = [{ name: cleanName(opts.name, 'You'), kind: 'host', connected: true, mic: 'none' }];
+      for (let i = 1; i < this.cap; i++) this.seats.push(null);
+      this.g = null;
+      this.timer = 0;
+      this.games = 0;
+    }
+
+    get started() { return !!this.g; }
+
+    lobby(forSeat) {
+      return {
+        code: this.code, cap: this.cap, rules: this.rules, started: this.started, you: forSeat,
+        seats: this.seats.map((s, i) => s ? { name: s.name, kind: s.kind, connected: s.connected !== false, mic: s.mic || 'none', peerId: s.peerId || '', color: COLORS[i] } : null)
+      };
+    }
+
+    broadcastLobby() {
+      this.o.onLobby && this.o.onLobby(this.lobby(0));
+      this.seats.forEach((s, i) => { if (s && s.kind === 'human' && s.conn != null && s.connected) this.o.send(s.conn, { t: 'lobby', lobby: this.lobby(i) }); });
+    }
+
+    seatOf(conn) { return this.seats.findIndex(s => s && s.kind === 'human' && s.conn === conn); }
+
+    // A friend asks to join. Returns their seat or -1.
+    join(conn, name, peerId) {
+      if (this.started) { this.o.send(conn, { t: 'deny', reason: 'The game has already started.' }); return -1; }
+      const i = this.seats.findIndex(s => s === null);
+      if (i < 0) { this.o.send(conn, { t: 'deny', reason: 'This room is full.' }); return -1; }
+      this.seats[i] = { name: cleanName(name, 'Player ' + (i + 1)), kind: 'human', conn, peerId: String(peerId || '').slice(0, 64), connected: true, mic: 'none' };
+      this.o.send(conn, { t: 'welcome', seat: i });
+      this.broadcastLobby();
+      return i;
+    }
+
+    leave(conn) {
+      const i = this.seatOf(conn);
+      if (i < 0) return;
+      if (!this.started) this.seats[i] = null;
+      else { this.seats[i].connected = false; this.seats[i].mic = 'none'; this.schedule(); }
+      this.broadcastLobby();
+      if (this.started) this.pushView();
+    }
+
+    fillBots() {
+      let k = 0;
+      this.seats.forEach((s, i) => {
+        if (!s) {
+          const used = this.seats.filter(Boolean).map(x => x.name);
+          let name = BOT_NAMES.find(nm => !used.includes(nm + ' (bot)')) || 'Bot ' + (i + 1);
+          this.seats[i] = { name: name + ' (bot)', kind: 'bot', connected: true };
+          k++;
+        }
+      });
+      if (k) this.broadcastLobby();
+    }
+
+    removeSeat(i) {
+      if (this.started || i <= 0 || !this.seats[i]) return;
+      const s = this.seats[i];
+      if (s.kind === 'human') this.o.send(s.conn, { t: 'bye', reason: 'The host removed you from the room.' });
+      this.seats[i] = null;
+      this.broadcastLobby();
+    }
+
+    setRules(r) {
+      if (this.started && !this.g.over) return;
+      Object.assign(this.rules, r);
+      this.broadcastLobby();
+    }
+
+    setSpeed(speed) { this.speed = speed; }
+
+    setMic(seat, state) {
+      if (!this.seats[seat]) return;
+      this.seats[seat].mic = ['on', 'off', 'none'].includes(state) ? state : 'none';
+      this.broadcastLobby();
+    }
+
+    start(seed) {
+      this.fillBots();
+      clearTimeout(this.timer);
+      this.games++;
+      this.seed = seed == null ? Math.floor(Math.random() * 1000000) : seed;
+      this.g = L.newGame({
+        players: this.cap, seed: this.seed, human: -1, names: this.seats.map(s => s.name),
+        freeChoice: this.rules.freeChoice, immediateCut: this.rules.immediateCut
+      });
+      this.broadcastLobby();
+      this.emit({ type: 'deal' });
+      this.schedule();
+    }
+
+    // Bots, and friends who dropped out, play by themselves.
+    autoSeat(i) { const s = this.seats[i]; return s && (s.kind === 'bot' || s.connected === false); }
+
+    schedule(extraWait) {
+      clearTimeout(this.timer);
+      const g = this.g;
+      if (!g || g.over) return;
+      const i = g.current;
+      if (!this.autoSeat(i)) return;
+      const t = timing(this.speed);
+      const wait = (this.seats[i].kind === 'bot' ? t.bot : 750) + (extraWait || 0);
+      const game = this.games;
+      this.timer = setTimeout(() => {
+        if (this.games !== game || g.over || g.current !== i || !this.autoSeat(i)) return;
+        this.act(i, L.botMove(g, i));
+      }, wait);
+    }
+
+    // A card from a seat. Checked against the rules; illegal moves are ignored.
+    act(seat, card) {
+      const g = this.g;
+      if (!g || g.over || seat !== g.current || !card) return false;
+      let ev;
+      try { ev = L.play(g, seat, { s: card.s, r: card.r }); } catch (e) { return false; }
+      const last = ev.type === 'trick' ? ev.result.cards[ev.result.cards.length - 1] : g.trick[g.trick.length - 1];
+      const out = { type: ev.type === 'trick' ? 'trick' : 'play', p: seat, card: plainCard(last.card), cut: !!last.cut };
+      if (ev.type === 'trick') {
+        const r = ev.result;
+        out.result = {
+          cut: r.cut, collector: r.collector, winner: r.winner, leadSuit: r.leadSuit,
+          cards: r.cards.map(t => ({ p: t.p, card: plainCard(t.card), cut: !!t.cut })),
+          newlyOut: r.newlyOut.slice(), over: !!r.over, loser: r.over ? r.loser : -1
+        };
+      }
+      this.emit(out);
+      const t = timing(this.speed);
+      this.schedule(ev.type === 'trick' ? t.throwMs + t.spotMs + t.flyMs + 200 : t.throwMs);
+      return true;
+    }
+
+    // A message from a friend's device.
+    handle(conn, msg) {
+      if (!msg || typeof msg !== 'object') return;
+      if (msg.t === 'hello') return this.join(conn, msg.name, msg.peerId);
+      const seat = this.seatOf(conn);
+      if (seat < 0) return;
+      if (msg.t === 'play' && msg.card && typeof msg.card === 'object') this.act(seat, { s: String(msg.card.s), r: Number(msg.card.r) });
+      else if (msg.t === 'mic') this.setMic(seat, msg.state);
+    }
+
+    emit(ev) {
+      const t = timing(this.speed);
+      this.seats.forEach((s, i) => {
+        const view = buildView(this.g, i, this.seats, { code: this.code, online: !!this.o.online, f: t.f, host: i === 0 });
+        if (i === 0) this.o.onEvent && this.o.onEvent(ev, view);
+        else if (s.kind === 'human' && s.connected) this.o.send(s.conn, { t: 'ev', ev, view });
+      });
+    }
+
+    pushView() { if (this.g) this.emit({ type: 'sync' }); }
+
+    close() {
+      clearTimeout(this.timer);
+      this.seats.forEach(s => { if (s && s.kind === 'human' && s.connected) this.o.send(s.conn, { t: 'bye', reason: 'The host closed the room.' }); });
+    }
+  }
+
+  class Client {
+    /* opts: { send(msg), onLobby(lobby), onEvent(ev, view), onClosed(reason), onWelcome(seat) } */
+    constructor(opts) { this.o = opts; this.seat = -1; }
+    hello(name, peerId) { this.o.send({ t: 'hello', name, peerId }); }
+    play(card) { this.o.send({ t: 'play', card: { s: card.s, r: card.r } }); }
+    mic(state) { this.o.send({ t: 'mic', state }); }
+    handle(msg) {
+      if (!msg || typeof msg !== 'object') return;
+      if (msg.t === 'welcome') { this.seat = msg.seat; this.o.onWelcome && this.o.onWelcome(msg.seat); }
+      else if (msg.t === 'lobby') this.o.onLobby && this.o.onLobby(msg.lobby);
+      else if (msg.t === 'ev') this.o.onEvent && this.o.onEvent(msg.ev, msg.view);
+      else if (msg.t === 'deny' || msg.t === 'bye') this.o.onClosed && this.o.onClosed(String(msg.reason || 'The room closed.'));
+    }
+  }
+
+  const Room = { Host, Client, buildView, timing, COLORS, cleanName };
+  if (typeof module !== 'undefined' && module.exports) module.exports = Room;
+  else root.LadhRoom = Room;
+})(typeof self !== 'undefined' ? self : this);

@@ -1,0 +1,253 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#f2e6cf">
+<title>Ladh card game</title>
+<meta name="claude:search" content="Ladh, also called Bhabhi, Thulla or Get Away, is a card game for phones where you try to get rid of all your cards. Play against bots, or make a room for 4 to 6 friends with a share code and talk over live voice with mute buttons. It has a warm beige card table with a brown wood edge, cream cards and a portrait phone layout.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Baloo+2:wght@600;700;800&family=Nunito+Sans:wght@600;700;800&family=Bitter:wght@700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light;--desk:#3b2414;--bg:#f2e6cf;--bg2:#e6d3b0;--line:#cdb38a;--wood:#7a4a24;--wood2:#5a3416;--ink:#2e1d10;--muted:#7d6450;--cream:#fffaf0;--red:#c0262d;--gold:#d99a2b;--ok:#3f8f4f;--cut:#c4452b}
+:root[data-theme=dark],:root[data-theme=light]{color-scheme:light}
+*{box-sizing:border-box;min-width:0;-webkit-tap-highlight-color:transparent}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 "Nunito Sans",system-ui,sans-serif;overflow:hidden}
+button,input{font:inherit;color:inherit}
+button{cursor:pointer}
+button:focus-visible,input:focus-visible{outline:3px solid var(--gold);outline-offset:2px}
+h1,h2,h3{font-family:"Baloo 2",system-ui,sans-serif;line-height:1.05;margin:0;color:var(--wood2)}
+.app{position:relative;max-width:480px;height:100dvh;margin:0 auto;background:var(--bg);display:flex;flex-direction:column;overflow:hidden;padding-top:env(safe-area-inset-top)}
+.screen{flex:1;display:flex;flex-direction:column;min-height:0}
+[hidden]{display:none!important}
+
+/* Buttons */
+.btn{display:flex;align-items:center;justify-content:center;gap:8px;min-height:52px;padding:10px 18px;border-radius:16px;border:2px solid var(--line);background:var(--cream);font-weight:800;font-size:17px;color:var(--wood2);width:100%}
+.btn.main{background:var(--wood);border-color:var(--wood2);color:#fbecd0;box-shadow:0 4px 0 var(--wood2)}
+.btn.main:active{transform:translateY(2px);box-shadow:0 2px 0 var(--wood2)}
+.btn.small{min-height:44px;font-size:15px;width:auto;border-radius:12px;padding:8px 14px}
+.btn:disabled{opacity:.45;cursor:not-allowed}
+.link{border:0;background:none;color:var(--wood);font-weight:800;text-decoration:underline;padding:10px;min-height:44px}
+input[type=text]{width:100%;min-height:52px;border-radius:14px;border:2px solid var(--line);background:var(--cream);padding:10px 14px;font-size:17px;font-weight:700}
+label{font-weight:800;font-size:14px;color:var(--muted);display:block;margin:0 0 6px 4px}
+
+/* Home */
+.home{padding:18px 22px 24px;overflow:auto;gap:14px}
+.hero{display:flex;flex-direction:column;align-items:center;text-align:center;padding:10px 0 4px}
+.fan{position:relative;height:150px;width:220px;margin-bottom:8px}
+.fan .card{position:absolute;left:80px;top:18px;--w:72px;transform-origin:50% 120%}
+.hero h1{font-size:64px;letter-spacing:.5px}
+.hero p{margin:2px 0 0;color:var(--muted);font-weight:700}
+.row{display:flex;gap:10px}
+.or{display:flex;align-items:center;gap:10px;color:var(--muted);font-weight:800;font-size:13px}
+.or::before,.or::after{content:"";height:1.5px;flex:1;background:var(--line)}
+.note{background:#f8e8c8;border:1.5px dashed var(--line);border-radius:14px;padding:10px 12px;font-size:14px;color:var(--wood2)}
+
+/* Lobby */
+.lobby{padding:16px 20px 22px;overflow:auto;gap:14px}
+.codebox{text-align:center;background:var(--cream);border:2px solid var(--line);border-radius:20px;padding:14px}
+.codebox .k{font-size:13px;font-weight:800;color:var(--muted)}
+.codebox .c{font:800 46px/1.1 "Baloo 2";letter-spacing:6px;color:var(--wood2)}
+.seats{display:flex;flex-direction:column;gap:8px}
+.srow{display:flex;align-items:center;gap:10px;background:var(--cream);border:1.5px solid var(--line);border-radius:14px;padding:8px 12px;min-height:56px}
+.srow.empty{background:none;border-style:dashed;color:var(--muted);font-weight:700}
+.srow .nm{font-weight:800}
+.srow small{color:var(--muted);font-weight:700;margin-left:auto}
+.av{position:relative;flex:none;width:40px;height:40px;border-radius:50%;display:grid;place-items:center;font:800 17px "Baloo 2";color:#fff;border:2.5px solid var(--cream);box-shadow:0 2px 6px #0003}
+.seg{display:flex;gap:6px}
+.seg button{flex:1;min-height:48px;border-radius:12px;border:2px solid var(--line);background:var(--cream);font-weight:800;font-size:16px;color:var(--wood2)}
+.seg button[aria-pressed=true]{background:var(--wood);border-color:var(--wood2);color:#fbecd0}
+
+/* Game */
+.top{display:flex;align-items:center;gap:8px;padding:10px 14px 8px}
+.top h1{font-size:26px}
+.chip{font-size:12.5px;font-weight:800;background:var(--bg2);border:1px solid var(--line);border-radius:999px;padding:4px 10px;color:var(--wood2);white-space:nowrap}
+.ib{width:40px;height:40px;border-radius:50%;border:1.5px solid var(--line);background:var(--cream);display:grid;place-items:center;font-weight:800;color:var(--wood2);font-size:15px;flex:none;padding:0}
+.top .sp{flex:1}
+.table{position:relative;flex:1;min-height:250px;margin:26px 14px 6px;border-radius:44%/38%;background:radial-gradient(ellipse at 50% 40%,#ecd9b6,#dcc398 68%,#cfb184);border:10px solid var(--wood);box-shadow:inset 0 0 0 3px #a8733f,inset 0 6px 24px #6b42214d,0 6px 14px #4a2a1340}
+.seat{position:absolute;display:flex;flex-direction:column;align-items:center;gap:2px;width:86px;transform:translate(-50%,-50%);z-index:4;border:0;background:none;padding:0}
+.seat .av{width:50px;height:50px;font-size:20px}
+.av.turn{box-shadow:0 0 0 4px var(--gold),0 0 18px var(--gold)}
+.av.talk{box-shadow:0 0 0 4px var(--ok),0 0 16px var(--ok)}
+.av.turn.talk{box-shadow:0 0 0 4px var(--gold),0 0 0 8px var(--ok)}
+.seat.out .av{filter:grayscale(.7);opacity:.7}
+.mic{position:absolute;right:-9px;bottom:-6px;width:24px;height:24px;border-radius:50%;background:var(--cream);border:1.5px solid var(--line);display:grid;place-items:center;font-size:11px}
+.mic.off,.mic.muted{background:#f6d8d6;border-color:var(--red)}
+.seat .nm{font-weight:800;font-size:12.5px;background:var(--cream);border-radius:999px;padding:0 8px;border:1px solid #d9c3a0;max-width:86px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cnt{font-size:11.5px;font-weight:800;color:var(--wood2);display:flex;align-items:center;gap:4px;white-space:nowrap}
+.cnt i{display:inline-block;width:11px;height:15px;border-radius:2px;border:1.5px solid #fff;background:repeating-linear-gradient(45deg,#8e2a22 0 2px,#b3433a 2px 4px);box-shadow:0 1px 2px #0005}
+.cnt.safe{color:var(--ok)}
+.badge{position:absolute;left:50%;top:-16px;transform:translateX(-50%);white-space:nowrap;font:800 11px/1 "Nunito Sans";padding:5px 8px;border-radius:999px;background:var(--cream);color:var(--ink);border:1px solid var(--line);box-shadow:0 3px 8px #0003;animation:pop .25s ease-out;z-index:6}
+.badge.cut{background:var(--cut);color:#fff;border-color:var(--cut)}
+.badge.col{background:var(--gold);color:#2a1700;border-color:var(--gold)}
+.badge.safe{background:var(--ok);color:#fff;border-color:var(--ok)}
+@keyframes pop{from{transform:translateX(-50%) scale(.5);opacity:0}}
+.center{position:absolute;left:50%;top:56%;transform:translate(-50%,-50%);display:flex;flex-direction:column;align-items:center;gap:8px;width:92%}
+.trick{display:flex;justify-content:center;min-height:100px;align-items:flex-start}
+.slot{display:flex;flex-direction:column;align-items:center;gap:3px;margin-left:-14px;position:relative}
+.slot:first-child{margin-left:0}
+.slot .card{--w:52px}
+.slot.hi .card{box-shadow:0 0 0 3px var(--gold),0 4px 10px #3b241466}
+.slot.cutc .card{box-shadow:0 0 0 3px var(--cut),0 4px 10px #3b241466}
+.slot .who{font-size:10.5px;font-weight:800;color:var(--wood2);max-width:58px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.hint{font-weight:800;font-size:13px;background:var(--wood2);color:#fbecd0;border-radius:999px;padding:6px 14px;text-align:center;max-width:100%}
+.hint.cut{background:var(--cut)}
+.banner{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);z-index:8;background:var(--cream);border:3px solid var(--wood);border-radius:18px;padding:8px 20px;text-align:center;font:800 30px/1 "Baloo 2";color:var(--wood2);box-shadow:0 10px 30px #3b241477;animation:pop2 .3s ease-out;white-space:nowrap}
+.banner.cut{background:var(--cut);color:#fff;border-color:#8e2a1a}
+.banner small{display:block;font:800 13px/1.3 "Nunito Sans";margin-top:4px}
+@keyframes pop2{from{transform:translate(-50%,-50%) scale(.6);opacity:0}}
+
+.card{--w:56px;width:var(--w);height:calc(var(--w)*1.4);border-radius:calc(var(--w)*.12);background:var(--cream);border:1px solid #d4c3a4;box-shadow:0 3px 7px #3b241455;font-family:Bitter,Georgia,serif;color:#1d1a17;position:relative;flex:none;padding:0}
+.card.r{color:var(--red)}
+.card b{position:absolute;top:calc(var(--w)*.06);left:calc(var(--w)*.1);font-size:calc(var(--w)*.3);line-height:.9;text-align:center;font-weight:700}
+.card b small{display:block;font-size:.8em}
+.card > span{position:absolute;inset:0;display:grid;place-items:center;font-size:calc(var(--w)*.5);padding-top:14%}
+.card.face > span{font-size:calc(var(--w)*.36)}
+.card.face > span em{font-style:normal;display:grid;place-items:center;width:52%;height:44%;border:1.5px solid currentColor;border-radius:4px;background:repeating-linear-gradient(135deg,#0000 0 3px,#0000000c 3px 5px)}
+
+.me{position:relative;padding:4px 10px 4px}
+.mebar{display:flex;align-items:center;gap:8px;padding:0 4px}
+.mebar .nm{font-weight:800;font-size:15px}
+.turnline{margin-left:auto;font-weight:800;font-size:14px;color:var(--muted);text-align:right}
+.turnline.go{color:var(--ok)}
+.hand{display:flex;flex-direction:column;align-items:center;gap:0;padding:20px 0 6px;min-height:118px}
+.hrow{display:flex;justify-content:center}
+.hrow + .hrow{margin-top:-46px}
+.hand .card{--w:58px;transition:transform .15s,filter .15s;touch-action:manipulation}
+.hand .card.ok{transform:translateY(-16px);box-shadow:0 0 0 2.5px var(--gold),0 6px 12px #3b241466;cursor:pointer}
+.hand .card.ok:active{transform:translateY(-22px)}
+.hand.active .card:not(.ok){filter:saturate(.35) brightness(.86)}
+.dock{display:flex;justify-content:space-around;align-items:center;padding:8px 10px calc(10px + env(safe-area-inset-bottom));background:var(--bg2);border-top:1px solid #d6bf98}
+.db{display:flex;flex-direction:column;align-items:center;gap:3px;font-size:11.5px;font-weight:800;color:var(--wood2);border:0;background:none;min-width:64px;padding:2px}
+.db i{font-style:normal;width:46px;height:46px;border-radius:50%;display:grid;place-items:center;background:var(--cream);border:1.5px solid var(--line);font-size:20px}
+.db.live i{background:var(--ok);border-color:var(--ok);color:#fff}
+.db.off i{background:#f6d8d6;border-color:var(--red)}
+.db.warn i{background:#fbe4e2;border-color:var(--red)}
+
+.over{position:absolute;inset:0;background:#2e1d10b3;display:grid;place-items:center;z-index:30;padding:20px}
+.over .box{background:var(--bg);border:3px solid var(--wood);border-radius:24px;padding:22px;text-align:center;width:100%;max-width:340px;box-shadow:0 20px 50px #000a}
+.over .k{font-weight:800;font-size:13px;color:var(--muted)}
+.over h2{font-size:34px;margin:6px 0}
+.over ol{text-align:left;margin:10px auto 16px;padding-left:22px;max-width:230px;font-weight:700}
+.over .btn+.btn{margin-top:8px}
+
+dialog{border:0;border-radius:24px 24px 0 0;margin:auto auto 0;width:min(480px,100%);max-height:86dvh;background:var(--bg);color:var(--ink);padding:20px 20px calc(20px + env(safe-area-inset-bottom));box-shadow:0 -10px 40px #0007}
+dialog::backdrop{background:#2e1d1099}
+dialog h2{font-size:28px;margin-bottom:10px}
+.steps{margin:0 0 14px;padding:0;list-style:none;display:flex;flex-direction:column;gap:10px}
+.steps li{display:flex;gap:12px;align-items:flex-start;font-size:15.5px}
+.steps li b.n{flex:none;width:30px;height:30px;border-radius:50%;background:var(--wood);color:#fbecd0;display:grid;place-items:center;font:800 16px "Baloo 2"}
+.vrow{display:flex;align-items:center;gap:10px;padding:8px 0;border-bottom:1px solid var(--line)}
+.vrow .nm{font-weight:800;flex:1}
+.vrow small{color:var(--muted);font-weight:700}
+.pile{display:flex;flex-wrap:wrap;gap:5px;margin:8px 0 14px}
+.pile .card{--w:40px}
+.toast{position:absolute;left:50%;bottom:120px;transform:translateX(-50%);background:var(--wood2);color:#fbecd0;font-weight:800;font-size:14px;padding:8px 14px;border-radius:999px;z-index:40;box-shadow:0 6px 16px #0005;max-width:90%;text-align:center}
+.err{color:var(--red);font-weight:800;font-size:14px;margin:4px 4px 0}
+@media(max-height:700px){.table{margin-top:22px}.hand{min-height:104px}.hand .card{--w:52px}.slot .card{--w:46px}}
+@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<div class="app" id="app">
+
+  <!-- Home -->
+  <section class="screen home" id="sHome">
+    <div class="hero">
+      <div class="fan" aria-hidden="true" id="fan"></div>
+      <h1>Ladh</h1>
+      <p>The Bhabhi / Thulla card game</p>
+    </div>
+    <div><label for="name">Your name</label><input type="text" id="name" maxlength="16" autocomplete="nickname" placeholder="Type your name"></div>
+    <button class="btn main" id="bCreate">Create a room</button>
+    <div class="row"><input type="text" id="joinCode" maxlength="6" placeholder="Room code" aria-label="Room code" style="text-transform:uppercase;letter-spacing:3px"><button class="btn small" id="bJoin" style="min-height:52px">Join</button></div>
+    <p class="err" id="homeErr" hidden></p>
+    <div class="or">or</div>
+    <button class="btn" id="bSolo">Practice with bots</button>
+    <button class="link" id="bHowHome">How to play</button>
+    <p class="note" id="onlineNote" hidden></p>
+  </section>
+
+  <!-- Lobby -->
+  <section class="screen lobby" id="sLobby" hidden>
+    <div class="row" style="align-items:center"><h2 style="font-size:30px;flex:1">Room</h2><button class="btn small" id="bLeaveLobby">Leave</button></div>
+    <div class="codebox"><div class="k">Room code</div><div class="c" id="lCode">----</div><button class="btn small" id="bShare" style="margin:6px auto 0">Copy invite link</button></div>
+    <p class="note" id="lNote">Share the code or the link with your friends. When everyone is in, the host starts the game.</p>
+    <div class="seats" id="lSeats"></div>
+    <div id="hostBox" class="seats">
+      <button class="btn" id="bBots">Fill empty seats with bots</button>
+      <div><label>Card rule</label><div class="seg" id="segRule"><button data-free="0">Follow suit</button><button data-free="1">Free choice</button></div></div>
+      <button class="btn main" id="bStart">Start game</button>
+    </div>
+    <p class="note" id="waitNote" hidden>Waiting for the host to start the game…</p>
+    <button class="btn" id="bVoiceLobby">🎤 Join voice chat</button>
+  </section>
+
+  <!-- Game -->
+  <section class="screen" id="sGame" hidden>
+    <div class="top"><h1>Ladh</h1><span class="chip" id="gChip">Practice</span><span class="sp"></span><button class="ib" id="bPile" aria-label="Discard pile">0</button><button class="ib" id="bHowGame" aria-label="How to play">?</button></div>
+    <div class="table" id="table">
+      <div id="seatsEl"></div>
+      <div class="center" id="center" aria-live="polite"></div>
+    </div>
+    <div class="me" id="me"></div>
+    <div class="dock" id="dock"></div>
+    <div class="over" id="over" hidden></div>
+  </section>
+
+  <div class="toast" id="toast" hidden></div>
+</div>
+
+<dialog id="dHow" aria-labelledby="howT">
+  <h2 id="howT">How to play</h2>
+  <ol class="steps">
+    <li><b class="n">1</b><span><b>Get rid of all your cards.</b> The last player still holding cards is the <b>Ladh</b> and loses.</span></li>
+    <li><b class="n">2</b><span>Whoever has the <b>A♠</b> starts. Then everyone plays a card of the <b>same suit</b> as the first card.</span></li>
+    <li><b class="n">3</b><span>If everyone follows suit, the cards are thrown away. The <b>highest card</b> starts the next round.</span></li>
+    <li><b class="n">4</b><span>No card of that suit? Play <b>any card</b>. That's a <b>Thulla</b>: the round stops, and whoever played the highest card of the suit <b>picks up all the cards</b>.</span></li>
+  </ol>
+  <p class="note">The cards you can play are lifted and outlined in gold. Just tap one.</p>
+  <button class="btn main" id="howClose" style="margin-top:12px">Got it</button>
+</dialog>
+
+<dialog id="dVoice" aria-labelledby="voiceT">
+  <h2 id="voiceT">Voices</h2>
+  <div id="voiceList"></div>
+  <p class="note" style="margin-top:12px">Muting someone only turns them off on your phone.</p>
+  <button class="btn main" id="voiceClose" style="margin-top:12px">Done</button>
+</dialog>
+
+<dialog id="dCreate" aria-labelledby="createT">
+  <h2 id="createT">How many players?</h2>
+  <div class="seg" id="segCap"><button data-cap="4">4</button><button data-cap="5">5</button><button data-cap="6">6</button></div>
+  <p class="note" style="margin-top:12px">Empty seats can be filled with bots before you start.</p>
+  <button class="btn main" id="createGo" style="margin-top:12px">Create room</button>
+  <button class="link" id="createCancel" style="width:100%">Cancel</button>
+</dialog>
+
+<dialog id="dSolo" aria-labelledby="soloT">
+  <h2 id="soloT">Practice with bots</h2>
+  <label>Players at the table</label>
+  <div class="seg" id="segSolo"><button data-n="2">2</button><button data-n="3">3</button><button data-n="4">4</button><button data-n="5">5</button><button data-n="6">6</button></div>
+  <label style="margin-top:14px">Card rule</label>
+  <div class="seg" id="segSoloRule"><button data-free="0">Follow suit</button><button data-free="1">Free choice</button></div>
+  <label style="margin-top:14px">Bot speed</label>
+  <div class="seg" id="segSpeed"><button data-speed="1">Normal</button><button data-speed="2">Fast</button><button data-speed="4">Very fast</button></div>
+  <button class="btn main" id="soloGo" style="margin-top:16px">Start</button>
+  <button class="link" id="soloCancel" style="width:100%">Cancel</button>
+</dialog>
+
+<dialog id="dPile" aria-labelledby="pileT">
+  <h2 id="pileT">Thrown away</h2>
+  <p id="pileTxt" style="margin:0;color:var(--muted);font-weight:700"></p>
+  <div class="pile" id="pileCards"></div>
+  <button class="btn main" id="pileClose">Close</button>
+</dialog>
+
+<script src="engine.js"></script>
+<script src="room.js"></script>
+<script src="vendor/peerjs.min.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

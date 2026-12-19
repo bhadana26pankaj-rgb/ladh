@@ -1,0 +1,642 @@
+/* Ladh web game: screens, table drawing, sounds, online rooms and voice. */
+{
+const L = window.Ladh, R = window.LadhRoom;
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const RED = { H: 1, D: 1 };
+const CODE_CHARS = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+const PREFIX = 'ladh-game-room-';
+
+let store = {};
+try { store = JSON.parse(localStorage.getItem('ladh') || '{}'); } catch (e) { store = {}; }
+function save() { try { localStorage.setItem('ladh', JSON.stringify(store)); } catch (e) {} }
+
+const ui = {
+  mode: null,        // 'solo' | 'host' | 'client'
+  host: null, client: null,
+  lobby: null, view: null,
+  shown: [], banner: null, badges: {},
+  queue: [], animating: false, sent: false,
+  solo: { n: store.n || 4, free: !!store.free, speed: store.speed || 1 },
+  cap: store.cap || 4,
+  sound: store.sound !== false
+};
+
+/* ---------------- Sound ---------------- */
+let ac = null;
+function actx() {
+  try { ac = ac || new (window.AudioContext || window.webkitAudioContext)(); if (ac.state === 'suspended') ac.resume(); } catch (e) { ac = null; }
+  return ac;
+}
+function tone(f, t0, dur, type, vol) {
+  if (!ui.sound) return; const a = actx(); if (!a) return;
+  const o = a.createOscillator(), v = a.createGain(), t = a.currentTime + t0;
+  o.type = type || 'sine'; o.frequency.value = f;
+  v.gain.setValueAtTime(0.0001, t); v.gain.exponentialRampToValueAtTime(vol || 0.14, t + 0.01); v.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  o.connect(v).connect(a.destination); o.start(t); o.stop(t + dur + 0.02);
+}
+function swish(t0, dur) {
+  if (!ui.sound) return; const a = actx(); if (!a) return;
+  const len = Math.floor(a.sampleRate * dur), buf = a.createBuffer(1, len, a.sampleRate), d = buf.getChannelData(0);
+  for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / len);
+  const s = a.createBufferSource(), f = a.createBiquadFilter(), v = a.createGain();
+  s.buffer = buf; f.type = 'bandpass'; f.frequency.value = 2200; v.gain.value = 0.22;
+  s.connect(f).connect(v).connect(a.destination); s.start(a.currentTime + t0);
+}
+const sfx = {
+  throw: () => swish(0, 0.11),
+  cut: () => { swish(0, 0.11); tone(330, 0.05, 0.18, 'square', 0.06); tone(220, 0.2, 0.25, 'square', 0.06); },
+  clean: () => { tone(784, 0, 0.25); tone(1046, 0.1, 0.35); },
+  collect: () => { for (let i = 0; i < 6; i++) swish(i * 0.05, 0.05); },
+  turn: () => tone(880, 0, 0.12, 'triangle', 0.08),
+  out: () => [523, 659, 784, 1046].forEach((f, i) => tone(f, i * 0.08, 0.25, 'triangle', 0.1)),
+  over: () => [392, 330, 262, 196].forEach((f, i) => tone(f, i * 0.16, 0.35, 'triangle', 0.12))
+};
+
+/* ---------------- Cards ---------------- */
+function cardHTML(c, cls, asButton) {
+  const r = L.rankLabel(c.r), s = L.SUIT_SYM[c.s], face = c.r > 10;
+  const name = r + ' of ' + L.SUIT_NAME[c.s];
+  const inner = '<b>' + r + '<small>' + s + '</small></b><span>' + (face ? '<em>' + r + '</em>' : s) + '</span>';
+  const k = 'card' + (RED[c.s] ? ' r' : '') + (face ? ' face' : '') + (cls ? ' ' + cls : '');
+  return asButton
+    ? '<button class="' + k + '" data-card="' + c.s + c.r + '" aria-label="' + name + '">' + inner + '</button>'
+    : '<div class="' + k + '" role="img" aria-label="' + name + '">' + inner + '</div>';
+}
+$('fan').innerHTML = [{ s: 'S', r: 14 }, { s: 'H', r: 13 }, { s: 'D', r: 12 }].map((c, i) =>
+  cardHTML(c).replace('class="card', 'style="transform:rotate(' + (i * 16 - 16) + 'deg)" class="card')).join('');
+
+/* ---------------- Screens ---------------- */
+function show(id) { ['sHome', 'sLobby', 'sGame'].forEach(s => { $(s).hidden = s !== id; }); }
+let toastT = 0;
+function toast(text) { const t = $('toast'); t.textContent = text; t.hidden = false; clearTimeout(toastT); toastT = setTimeout(() => { t.hidden = true; }, 2600); }
+function myName() { const v = $('name').value.trim(); return v || 'Player'; }
+$('name').value = store.name || '';
+$('name').addEventListener('input', () => { store.name = $('name').value.trim(); save(); });
+const hashCode = (location.hash.match(/^#room-([A-Za-z0-9]{4,6})$/) || [])[1];
+if (hashCode) $('joinCode').value = hashCode.toUpperCase();
+
+function homeError(text) { $('homeErr').textContent = text; $('homeErr').hidden = !text; }
+
+function seg(id, attr, value, onPick) {
+  const box = $(id);
+  const paint = v => box.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', b.dataset[attr] === String(v)));
+  paint(value);
+  box.onclick = e => { const b = e.target.closest('button'); if (!b) return; paint(b.dataset[attr]); onPick(b.dataset[attr]); };
+}
+
+/* ---------------- Solo ---------------- */
+$('bSolo').addEventListener('click', () => {
+  seg('segSolo', 'n', ui.solo.n, v => { ui.solo.n = +v; });
+  seg('segSoloRule', 'free', ui.solo.free ? 1 : 0, v => { ui.solo.free = v === '1'; });
+  seg('segSpeed', 'speed', ui.solo.speed, v => { ui.solo.speed = +v; });
+  $('dSolo').showModal();
+});
+$('soloCancel').addEventListener('click', () => $('dSolo').close());
+$('soloGo').addEventListener('click', () => {
+  $('dSolo').close();
+  Object.assign(store, { n: ui.solo.n, free: ui.solo.free, speed: ui.solo.speed }); save();
+  startSolo();
+});
+function startSolo() {
+  leaveAll();
+  actx();
+  ui.mode = 'solo';
+  ui.host = new R.Host({
+    name: myName(), cap: ui.solo.n, speed: ui.solo.speed, rules: { freeChoice: ui.solo.free, immediateCut: true },
+    send: () => {}, onLobby: () => {}, onEvent: onEvent
+  });
+  resetTable();
+  show('sGame');
+  if (!store.seenHelp) { store.seenHelp = true; save(); $('dHow').showModal(); }
+  ui.host.start();
+}
+
+/* ---------------- Online (PeerJS) ---------------- */
+let peer = null, conns = {}, hostConn = null;
+let framed = false; try { framed = window.self !== window.top; } catch (e) { framed = true; }
+const onlineOK = !framed && typeof window.Peer === 'function' && typeof window.RTCPeerConnection === 'function';
+if (!onlineOK) {
+  $('onlineNote').hidden = false;
+  $('onlineNote').textContent = 'Playing with friends needs the game opened as its own website. Here you can practise with bots.';
+}
+
+function newCode() { let s = ''; for (let i = 0; i < 4; i++) s += CODE_CHARS[Math.floor(Math.random() * CODE_CHARS.length)]; return s; }
+
+function peerError(err) {
+  const t = err && err.type;
+  if (t === 'peer-unavailable') return 'No room with that code. Check the code and try again.';
+  if (t === 'browser-incompatible') return 'This browser can\u2019t connect to other players.';
+  if (t === 'network' || t === 'server-error' || t === 'socket-error' || t === 'socket-closed') return 'Couldn\u2019t reach the game server. Check your internet and try again.';
+  return 'Something went wrong connecting to the room.';
+}
+
+$('bCreate').addEventListener('click', () => {
+  homeError('');
+  if (!onlineOK) { homeError('Playing with friends needs the game opened as its own website.'); return; }
+  seg('segCap', 'cap', ui.cap, v => { ui.cap = +v; });
+  $('dCreate').showModal();
+});
+$('createCancel').addEventListener('click', () => $('dCreate').close());
+$('createGo').addEventListener('click', () => { $('dCreate').close(); store.cap = ui.cap; save(); createRoom(0); });
+
+function createRoom(tries) {
+  leaveAll();
+  actx();
+  const code = newCode();
+  $('bCreate').disabled = true; $('bCreate').textContent = 'Creating room…';
+  peer = new Peer(PREFIX + code.toLowerCase());
+  peer.on('open', () => {
+    $('bCreate').disabled = false; $('bCreate').textContent = 'Create a room';
+    ui.mode = 'host';
+    ui.host = new R.Host({
+      name: myName(), cap: ui.cap, code, online: true, speed: 1,
+      send: (id, msg) => { const c = conns[id]; if (c && c.open) try { c.send(msg); } catch (e) {} },
+      onLobby: lobby => { ui.lobby = lobby; renderLobby(); voice.sync(); },
+      onEvent: onEvent
+    });
+    ui.host.broadcastLobby();
+    show('sLobby');
+    history.replaceState(null, '', '#room-' + code);
+  });
+  peer.on('connection', conn => {
+    const id = conn.connectionId;
+    conns[id] = conn;
+    conn.on('data', msg => ui.host && ui.host.handle(id, msg));
+    conn.on('close', () => { delete conns[id]; ui.host && ui.host.leave(id); });
+    conn.on('error', () => {});
+  });
+  peer.on('call', call => voice.answer(call));
+  peer.on('error', err => {
+    if (err.type === 'unavailable-id' && tries < 3) return createRoom(tries + 1);
+    $('bCreate').disabled = false; $('bCreate').textContent = 'Create a room';
+    if (ui.mode !== 'host') { homeError(peerError(err)); show('sHome'); }
+  });
+  peer.on('disconnected', () => { try { peer.reconnect(); } catch (e) {} });
+}
+
+$('bJoin').addEventListener('click', joinRoom);
+$('joinCode').addEventListener('keydown', e => { if (e.key === 'Enter') joinRoom(); });
+function joinRoom() {
+  homeError('');
+  const code = $('joinCode').value.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+  if (code.length < 4) { homeError('Type the 4-letter room code first.'); return; }
+  if (!onlineOK) { homeError('Playing with friends needs the game opened as its own website.'); return; }
+  leaveAll();
+  actx();
+  $('bJoin').disabled = true; $('bJoin').textContent = '…';
+  peer = new Peer();
+  const done = () => { $('bJoin').disabled = false; $('bJoin').textContent = 'Join'; };
+  peer.on('open', id => {
+    ui.mode = 'client';
+    ui.client = new R.Client({
+      send: msg => { if (hostConn && hostConn.open) try { hostConn.send(msg); } catch (e) {} },
+      onWelcome: () => { done(); show('sLobby'); history.replaceState(null, '', '#room-' + code); },
+      onLobby: lobby => { ui.lobby = lobby; if (!lobby.started) { show('sLobby'); renderLobby(); } else if (ui.view) renderGame(); voice.sync(); },
+      onEvent: onEvent,
+      onClosed: reason => { done(); backHome(reason); }
+    });
+    hostConn = peer.connect(PREFIX + code.toLowerCase(), { reliable: true });
+    hostConn.on('open', () => ui.client.hello(myName(), id));
+    hostConn.on('data', msg => ui.client && ui.client.handle(msg));
+    hostConn.on('close', () => { if (ui.mode === 'client') backHome('You were disconnected from the room.'); });
+  });
+  peer.on('call', call => voice.answer(call));
+  peer.on('error', err => { done(); if (ui.mode === 'client' && ui.lobby) toast(peerError(err)); else backHome(peerError(err)); });
+}
+
+function leaveAll() {
+  voice.stop();
+  if (ui.host) { try { ui.host.close(); } catch (e) {} clearTimeout(ui.host.timer); }
+  ui.host = null; ui.client = null; ui.mode = null; ui.lobby = null; ui.view = null;
+  ui.queue = []; ui.animating = false;
+  hostConn = null;
+  if (peer) { const p = peer; peer = null; setTimeout(() => { try { p.destroy(); } catch (e) {} }, 300); }
+  conns = {};
+}
+function backHome(reason) {
+  leaveAll();
+  history.replaceState(null, '', location.pathname + location.search);
+  $('over').hidden = true;
+  show('sHome');
+  homeError(reason || '');
+}
+
+/* ---------------- Lobby ---------------- */
+function initial(n) { return esc((n || '?').trim().charAt(0).toUpperCase()); }
+function micIcon(state, muted) { return muted ? '<span class="mic muted" title="Muted by you">🔈</span>' : state === 'on' ? '<span class="mic">🎤</span>' : state === 'off' ? '<span class="mic off">🔇</span>' : ''; }
+
+function renderLobby() {
+  const lb = ui.lobby; if (!lb) return;
+  const isHost = ui.mode === 'host';
+  $('lCode').textContent = lb.code;
+  $('lSeats').innerHTML = lb.seats.map((s, i) => {
+    if (!s) return '<div class="srow empty"><span class="av" style="background:#cdb38a">' + (i + 1) + '</span>Waiting for a player…</div>';
+    const you = i === lb.you ? ' (you)' : '';
+    const role = s.kind === 'host' ? 'Host' : s.kind === 'bot' ? 'Bot' : s.connected ? 'Joined' : 'Left';
+    const kick = isHost && i > 0 && !lb.started ? '<button class="btn small" data-kick="' + i + '" aria-label="Remove ' + esc(s.name) + '">✕</button>' : '';
+    return '<div class="srow"><span class="av" style="background:' + s.color + '">' + initial(s.name) + micIcon(s.mic, voice.mutedSeat(i)) + '</span><span class="nm">' + esc(s.name) + you + '</span><small>' + role + '</small>' + kick + '</div>';
+  }).join('');
+  $('hostBox').hidden = !isHost;
+  $('waitNote').hidden = isHost;
+  if (isHost) {
+    seg('segRule', 'free', lb.rules.freeChoice ? 1 : 0, v => ui.host.setRules({ freeChoice: v === '1' }));
+    $('bBots').disabled = !lb.seats.some(s => !s);
+  }
+  paintVoiceButtons();
+}
+$('lSeats').addEventListener('click', e => { const b = e.target.closest('[data-kick]'); if (b && ui.host) ui.host.removeSeat(+b.dataset.kick); });
+$('bBots').addEventListener('click', () => ui.host && ui.host.fillBots());
+$('bStart').addEventListener('click', () => { if (!ui.host) return; resetTable(); show('sGame'); ui.host.start(); });
+$('bLeaveLobby').addEventListener('click', () => backHome(''));
+$('bShare').addEventListener('click', async () => {
+  const link = location.origin + location.pathname + '#room-' + ui.lobby.code;
+  try { await navigator.clipboard.writeText(link); toast('Invite link copied'); }
+  catch (e) { toast('Room code: ' + ui.lobby.code); }
+});
+
+/* ---------------- Voice chat (peer to peer) ---------------- */
+const voice = {
+  stream: null, on: false, calls: {}, audios: {}, muted: new Set(), levels: {}, loop: 0,
+  peers() {
+    // Everyone else in the room who is a real person, with their seat.
+    const lb = ui.lobby; if (!lb || !peer) return [];
+    return lb.seats.map((s, i) => ({ s, i })).filter(x => x.s && x.i !== lb.you && x.s.kind !== 'bot' && x.s.connected)
+      .map(x => ({ seat: x.i, id: x.s.kind === 'host' ? PREFIX + lb.code.toLowerCase() : x.s.peerId })).filter(x => x.id);
+  },
+  seatOfPeer(id) { const p = this.peers().find(x => x.id === id); return p ? p.seat : -1; },
+  mutedSeat(seat) { const p = this.peers().find(x => x.seat === seat); return !!(p && this.muted.has(p.id)); },
+  async start() {
+    if (this.stream) { this.setOn(!this.on); return; }
+    try {
+      this.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+    } catch (e) { toast('Microphone blocked. Allow it in your browser to talk.'); return; }
+    this.watch('me', this.stream);
+    this.called = new Set();
+    this.setOn(true);
+    this.sync();
+  },
+  setOn(on) {
+    this.on = on;
+    this.stream && this.stream.getAudioTracks().forEach(t => { t.enabled = on; });
+    const state = this.stream ? (on ? 'on' : 'off') : 'none';
+    if (ui.mode === 'host' && ui.host) ui.host.setMic(0, state);
+    if (ui.mode === 'client' && ui.client) ui.client.mic(state);
+    paintVoiceButtons();
+  },
+  // Call everyone we haven't called yet (when our mic is on).
+  sync() {
+    if (!this.stream || !peer) return;
+    this.called = this.called || new Set();
+    for (const p of this.peers()) {
+      if (this.called.has(p.id)) continue;
+      this.called.add(p.id);
+      try { this.hook(peer.call(p.id, this.stream)); } catch (e) {}
+    }
+  },
+  answer(call) {
+    try { call.answer(this.stream || undefined); } catch (e) { return; }
+    this.hook(call);
+  },
+  hook(call) {
+    if (!call) return;
+    call.on('stream', s => this.play(call.peer, s));
+    call.on('close', () => { if (this.calls[call.peer] === call) this.drop(call.peer); });
+    call.on('error', () => {});
+    this.calls[call.peer] = call;
+  },
+  play(id, stream) {
+    let a = this.audios[id];
+    if (!a) { a = document.createElement('audio'); a.autoplay = true; a.playsInline = true; document.body.appendChild(a); this.audios[id] = a; }
+    a.srcObject = stream; a.muted = this.muted.has(id);
+    a.play().catch(() => toast('Tap anywhere to hear the others'));
+    this.watch(id, stream);
+  },
+  drop(id) { const a = this.audios[id]; if (a) { a.srcObject = null; a.remove(); } delete this.audios[id]; delete this.calls[id]; delete this.levels[id]; },
+  toggleMute(id) { this.muted.has(id) ? this.muted.delete(id) : this.muted.add(id); const a = this.audios[id]; if (a) a.muted = this.muted.has(id); renderVoiceList(); repaintSeats(); },
+  watch(id, stream) {
+    const a = actx(); if (!a) return;
+    try {
+      const src = a.createMediaStreamSource(stream), an = a.createAnalyser();
+      an.fftSize = 256; src.connect(an);
+      this.levels[id] = { an, buf: new Uint8Array(an.fftSize), talk: false };
+    } catch (e) { return; }
+    if (!this.loop) this.loop = setInterval(() => this.meter(), 150);
+  },
+  meter() {
+    let changed = false;
+    for (const id in this.levels) {
+      const l = this.levels[id]; l.an.getByteTimeDomainData(l.buf);
+      let sum = 0; for (const v of l.buf) sum += (v - 128) * (v - 128);
+      const talk = Math.sqrt(sum / l.buf.length) > 7 && !(id === 'me' && !this.on) && !this.muted.has(id);
+      if (talk !== l.talk) { l.talk = talk; changed = true; }
+    }
+    if (changed) repaintSeats();
+  },
+  talking(seat) {
+    if (ui.lobby && seat === ui.lobby.you) return !!(this.levels.me && this.levels.me.talk);
+    const p = this.peers().find(x => x.seat === seat);
+    return !!(p && this.levels[p.id] && this.levels[p.id].talk);
+  },
+  stop() {
+    Object.values(this.calls).forEach(c => { try { c.close(); } catch (e) {} });
+    Object.keys(this.audios).forEach(id => this.drop(id));
+    if (this.stream) this.stream.getTracks().forEach(t => t.stop());
+    clearInterval(this.loop);
+    Object.assign(this, { stream: null, on: false, calls: {}, audios: {}, levels: {}, loop: 0, called: new Set() });
+    this.muted = new Set();
+  }
+};
+document.addEventListener('click', () => { Object.values(voice.audios).forEach(a => { if (a.paused) a.play().catch(() => {}); }); }, true);
+
+function paintVoiceButtons() {
+  const b = $('bVoiceLobby');
+  b.textContent = !voice.stream ? '🎤 Join voice chat' : voice.on ? '🎤 Mic on (tap to mute)' : '🔇 Mic muted (tap to talk)';
+  const d = document.querySelector('[data-dock=mic]');
+  if (d) { d.className = 'db ' + (voice.stream ? (voice.on ? 'live' : 'off') : ''); d.innerHTML = '<i>' + (voice.stream && !voice.on ? '🔇' : '🎤') + '</i>' + (!voice.stream ? 'Join voice' : voice.on ? 'Mic on' : 'Muted'); }
+}
+$('bVoiceLobby').addEventListener('click', () => voice.start());
+
+function renderVoiceList() {
+  const lb = ui.lobby; if (!lb) return;
+  const rows = lb.seats.map((s, i) => {
+    if (!s) return '';
+    const p = voice.peers().find(x => x.seat === i);
+    const status = i === lb.you ? (voice.stream ? (voice.on ? 'You, mic on' : 'You, muted') : 'You, not in voice') : s.kind === 'bot' ? 'Bot' : s.mic === 'on' ? 'Talking allowed' : s.mic === 'off' ? 'Muted their mic' : 'Not in voice';
+    let btn = '';
+    if (i === lb.you) btn = '<button class="btn small" data-me="1">' + (!voice.stream ? 'Join voice' : voice.on ? 'Mute me' : 'Unmute me') + '</button>';
+    else if (p) btn = '<button class="btn small" data-mute="' + esc(p.id) + '">' + (voice.muted.has(p.id) ? 'Unmute' : 'Mute') + '</button>';
+    return '<div class="vrow"><span class="av" style="background:' + s.color + '">' + initial(s.name) + '</span><span class="nm">' + esc(s.name) + '<br><small>' + status + '</small></span>' + btn + '</div>';
+  }).join('');
+  $('voiceList').innerHTML = rows;
+}
+$('voiceList').addEventListener('click', e => {
+  const m = e.target.closest('[data-mute]'); if (m) voice.toggleMute(m.dataset.mute);
+  if (e.target.closest('[data-me]')) voice.start().then(renderVoiceList);
+});
+$('voiceClose').addEventListener('click', () => $('dVoice').close());
+
+/* ---------------- Table: events from the game ---------------- */
+function onEvent(ev, view) { ui.queue.push({ ev, view }); pump(); }
+
+function resetTable() { ui.shown = []; ui.banner = null; ui.badges = {}; ui.queue = []; ui.animating = false; ui.view = null; $('over').hidden = true; }
+
+function seatEl(i) { return ui.view && i === ui.view.me ? $('me') : document.querySelector('.seat[data-seat="' + i + '"]'); }
+const reduced = () => !Element.prototype.animate || (window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches);
+const wait = ms => new Promise(r => setTimeout(r, ms));
+
+async function pump() {
+  if (ui.animating || !ui.queue.length) return;
+  ui.animating = true;
+  const { ev, view } = ui.queue.shift();
+  const f = view.f || 1;
+  try {
+    if (ev.type === 'deal' || ev.type === 'sync' || !ui.view) {
+      if (ev.type === 'deal') { ui.shown = []; ui.badges = {}; $('over').hidden = true; show('sGame'); }
+      ui.view = view; ui.shown = view.trick.slice(); ui.sent = false;
+      renderGame();
+    } else {
+      const from = (ev.p === ui.view.me && document.querySelector('#me [data-card="' + ev.card.s + ev.card.r + '"]')) || seatEl(ev.p);
+      const fromRect = from && from.getBoundingClientRect();
+      badge(ev.p, (ev.cut ? 'CUTS WITH ' : 'THROWS ') + L.cardLabel(ev.card), ev.cut ? 'cut' : '', 2500);
+      ev.cut ? sfx.cut() : sfx.throw();
+      if (ev.type === 'play') {
+        ui.view = view; ui.shown = view.trick.slice(); ui.sent = false;
+        renderGame(); flyIn(fromRect, f);
+        if (view.current === view.me && !view.over) sfx.turn();
+        await wait(260 * f);
+      } else {
+        // Show the full trick first, with the last card thrown, then settle it.
+        const r = ev.result, temp = JSON.parse(JSON.stringify(ui.view));
+        temp.players[ev.p].count = Math.max(0, temp.players[ev.p].count - 1);
+        if (ev.p === temp.me) temp.hand = temp.hand.filter(c => !(c.s === ev.card.s && c.r === ev.card.r));
+        temp.legal = []; temp.current = -1;
+        ui.view = temp; ui.shown = r.cards; ui.sent = true;
+        renderGame(); flyIn(fromRect, f);
+        await wait(260 * f);
+        ui.banner = r.cut
+          ? { cut: true, text: 'THULLA!', sub: shortName(r.collector, view) + ' picks up ' + r.cards.length + ' cards' }
+          : { cut: false, text: 'Clean round', sub: r.cards.length + ' cards thrown away' };
+        renderCenter();
+        r.cut ? sfx.cut() : sfx.clean();
+        await wait(850 * f);
+        ui.banner = null; renderCenter();
+        flyOut(r.cut ? seatEl(r.collector) : $('bPile'), 650 * f);
+        if (r.cut) { badge(r.collector, '+' + r.cards.length + ' PICKED UP', 'col', 2000); sfx.collect(); }
+        await wait(650 * f);
+        ui.view = view; ui.shown = []; ui.sent = false;
+        r.newlyOut.forEach(i => badge(i, 'SAFE!', 'safe', 2500));
+        if (r.newlyOut.length) sfx.out();
+        if (view.over) sfx.over();
+        else if (view.current === view.me) sfx.turn();
+        renderGame();
+      }
+    }
+  } finally {
+    ui.animating = false;
+    if (ui.queue.length) pump();
+  }
+}
+
+function badge(seat, text, kind, ms) {
+  const b = { text, kind };
+  ui.badges[seat] = b;
+  setTimeout(() => { if (ui.badges[seat] === b) { delete ui.badges[seat]; repaintSeats(); } }, ms);
+}
+
+function flyIn(from, f) {
+  // Simple and straight: the card slides from where it was played onto the table.
+  if (!from || reduced()) return;
+  const el = document.querySelector('#center .slot:last-child .card');
+  if (!el) return;
+  const to = el.getBoundingClientRect();
+  const dx = from.left + from.width / 2 - (to.left + to.width / 2), dy = from.top + from.height / 2 - (to.top + to.height / 2);
+  el.animate([{ transform: 'translate(' + dx + 'px,' + dy + 'px)' }, { transform: 'none' }],
+    { duration: Math.max(180, 300 * f), easing: 'ease-out' });
+}
+function flyOut(target, dur) {
+  if (!target || reduced()) return;
+  const t = target.getBoundingClientRect();
+  document.querySelectorAll('#center .card').forEach(c => {
+    const r = c.getBoundingClientRect();
+    const dx = t.left + t.width / 2 - (r.left + r.width / 2), dy = t.top + t.height / 2 - (r.top + r.height / 2);
+    c.animate([{ transform: 'none', opacity: 1 }, { transform: 'translate(' + dx + 'px,' + dy + 'px)', opacity: 0 }],
+      { duration: dur, easing: 'ease-in', fill: 'forwards' });
+  });
+}
+
+/* ---------------- Table: drawing ---------------- */
+function shortName(i, v) { v = v || ui.view; if (!v || !v.players[i]) return ''; return i === v.me ? 'You' : v.players[i].name.replace(' (bot)', ''); }
+
+function renderGame() {
+  const v = ui.view; if (!v) return;
+  $('gChip').textContent = ui.mode === 'solo' ? 'Practice' : 'Room ' + (v.code || '');
+  $('bPile').textContent = v.discard.length;
+  repaintSeats(); renderCenter(); renderMe(); renderDock(); renderOver();
+}
+
+function seatPositions(k) {
+  // k opponents around the table from your left, over the top, to your right.
+  const out = [];
+  for (let j = 0; j < k; j++) {
+    const a = Math.PI - (j + 1) * Math.PI / (k + 1);
+    out.push({ x: 50 + 47 * Math.cos(a), y: 54 - 58 * Math.sin(a) });
+  }
+  return out;
+}
+
+function repaintSeats() {
+  const v = ui.view; if (!v) { if (!$('sLobby').hidden) renderLobby(); return; }
+  const others = []; for (let k = 1; k < v.n; k++) others.push((v.me + k) % v.n);
+  const pos = seatPositions(others.length);
+  $('seatsEl').innerHTML = others.map((i, j) => {
+    const p = v.players[i], turn = !v.over && v.current === i && !ui.banner;
+    const b = ui.badges[i];
+    const lob = ui.lobby && ui.lobby.seats[i];
+    const mic = ui.mode === 'solo' ? '' : micIcon(lob ? lob.mic : p.mic, voice.mutedSeat(i));
+    const status = p.out ? '<span class="cnt safe">Safe #' + p.place + '</span>' : '<span class="cnt"><i></i>' + p.count + ' cards</span>';
+    const gone = !p.connected && p.kind === 'human' ? ' (left)' : '';
+    return '<button class="seat' + (p.out ? ' out' : '') + '" data-seat="' + i + '" style="left:' + pos[j].x + '%;top:' + pos[j].y + '%" aria-label="' + esc(p.name + ', ' + (p.out ? 'safe' : p.count + ' cards')) + '">' +
+      (b ? '<span class="badge ' + b.kind + '">' + esc(b.text) + '</span>' : '') +
+      '<span class="av' + (turn ? ' turn' : '') + (voice.talking(i) ? ' talk' : '') + '" style="background:' + p.color + '">' + initial(p.name) + mic + '</span>' +
+      '<span class="nm">' + esc(p.name.replace(' (bot)', '')) + gone + '</span>' + status + '</button>';
+  }).join('');
+  const meBadge = $('me').querySelector('.badge'); if (meBadge) meBadge.remove();
+  const mb = ui.badges[v.me]; if (mb) $('me').insertAdjacentHTML('afterbegin', '<span class="badge ' + mb.kind + '">' + esc(mb.text) + '</span>');
+  const meAv = $('me').querySelector('.av'); if (meAv) meAv.classList.toggle('talk', voice.talking(v.me));
+}
+$('seatsEl').addEventListener('click', e => {
+  const s = e.target.closest('.seat'); if (!s || ui.mode === 'solo') return;
+  const p = voice.peers().find(x => x.seat === +s.dataset.seat);
+  if (p && voice.audios[p.id]) { voice.toggleMute(p.id); toast((voice.muted.has(p.id) ? 'Muted ' : 'Unmuted ') + ui.view.players[p.seat].name); }
+});
+
+function renderCenter() {
+  const v = ui.view; if (!v) return;
+  let h = '';
+  if (ui.shown.length) {
+    const lead = ui.shown[0].card.s;
+    let best = null; ui.shown.forEach(t => { if (t.card.s === lead && (!best || t.card.r > best.card.r)) best = t; });
+    const cut = ui.shown.some(t => t.cut);
+    h += '<div class="trick">' + ui.shown.map(t => '<div class="slot' + (t.cut ? ' cutc' : best && t.p === best.p ? ' hi' : '') + '">' + cardHTML(t.card) +
+      '<span class="who">' + esc(shortName(t.p)) + (best && t.p === best.p ? ' ★' : '') + '</span></div>').join('') + '</div>';
+    const suit = L.SUIT_NAME[lead] + ' ' + L.SUIT_SYM[lead];
+    h += cut ? '<div class="hint cut">Thulla! ' + esc(shortName(best.p)) + ' has the highest ' + suit + '</div>'
+      : '<div class="hint">' + suit + ' led • ' + esc(shortName(best.p)) + (best.p === v.me ? ' are' : ' is') + ' highest</div>';
+  } else if (!v.over) {
+    const who = v.current === v.me ? 'You start' : esc(shortName(v.current)) + ' starts';
+    h += '<div class="hint">' + (v.first ? who + ' with A♠' : who + ' round ' + v.handNo) + '</div>';
+  }
+  if (ui.banner) h += '<div class="banner' + (ui.banner.cut ? ' cut' : '') + '">' + ui.banner.text + '<small>' + esc(ui.banner.sub) + '</small></div>';
+  $('center').innerHTML = h;
+}
+
+function myTurn() { const v = ui.view; return !!(v && !v.over && v.current === v.me && !ui.sent && !ui.banner); }
+
+function renderMe() {
+  const v = ui.view, p = v.players[v.me];
+  const turn = myTurn();
+  const legal = turn ? v.legal : [];
+  let line, go = false;
+  if (p.out) line = 'You\u2019re safe! 🎉';
+  else if (v.over) line = '';
+  else if (turn) {
+    go = true;
+    if (!ui.shown.length) line = v.first ? 'Your turn: play A♠ to start' : 'Your turn: play any card';
+    else if (v.rules.freeChoice) line = 'Your turn: play any card';
+    else {
+      const lead = ui.shown[0].card.s;
+      line = v.hand.some(c => c.s === lead) ? 'Your turn: play a ' + L.SUIT_SYM[lead] + ' card' : 'No ' + L.SUIT_SYM[lead] + '? Play any card (Thulla!)';
+    }
+  } else line = v.current < 0 ? '' : 'Waiting for ' + esc(shortName(v.current)) + '…';
+  const ok = c => legal.some(x => x.s === c.s && x.r === c.r);
+  const cards = v.hand.map(c => cardHTML(c, ok(c) ? 'ok' : '', true));
+  const rows = cards.length > 13 ? [cards.slice(0, Math.ceil(cards.length / 2)), cards.slice(Math.ceil(cards.length / 2))] : [cards];
+  $('me').innerHTML =
+    '<div class="mebar"><span class="av" style="background:' + p.color + ';width:34px;height:34px;font-size:15px">' + initial(p.name) + '</span><span class="nm">You</span>' +
+    (p.out ? '' : '<span class="cnt"><i></i>' + v.hand.length + ' cards</span>') + '<span class="turnline' + (go ? ' go' : '') + '">' + line + '</span></div>' +
+    '<div class="hand' + (go ? ' active' : '') + '" role="group" aria-label="Your cards">' + rows.map(r => '<div class="hrow">' + r.join('') + '</div>').join('') + '</div>';
+  const mb = ui.badges[v.me]; if (mb) $('me').insertAdjacentHTML('afterbegin', '<span class="badge ' + mb.kind + '">' + esc(mb.text) + '</span>');
+  fitHand();
+  $('me').querySelectorAll('.card').forEach(b => {
+    if (!b.classList.contains('ok')) { b.setAttribute('aria-disabled', 'true'); b.tabIndex = -1; }
+  });
+}
+function fitHand() {
+  const box = $('me').querySelector('.hand'); if (!box) return;
+  const W = box.clientWidth - 8;
+  box.querySelectorAll('.hrow').forEach(row => {
+    const cs = row.querySelectorAll('.card'); if (!cs.length) return;
+    const w = cs[0].getBoundingClientRect().width || 58;
+    const gap = cs.length > 1 ? Math.min(4, (W - w) / (cs.length - 1) - w) : 0;
+    cs.forEach((c, i) => { c.style.marginLeft = i ? gap + 'px' : '0'; });
+  });
+}
+addEventListener('resize', fitHand);
+
+$('me').addEventListener('click', e => {
+  const b = e.target.closest('.card.ok'); if (!b || !myTurn()) return;
+  const v = ui.view, c = v.hand.find(x => x.s + x.r === b.dataset.card); if (!c) return;
+  ui.sent = true;
+  b.classList.remove('ok');
+  clearTimeout(ui.sentT);
+  ui.sentT = setTimeout(() => { if (ui.sent && myTurn() === false && ui.view && ui.view.current === ui.view.me) { ui.sent = false; renderMe(); } }, 4000);
+  if (ui.mode === 'client') ui.client.play(c); else ui.host.act(v.me, c);
+});
+$('me').addEventListener('keydown', e => {
+  if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+  const list = [...$('me').querySelectorAll('.card.ok')]; if (!list.length) return;
+  let i = list.indexOf(document.activeElement);
+  i = e.key === 'ArrowRight' ? (i + 1) % list.length : (i - 1 + list.length) % list.length;
+  list[i].focus(); e.preventDefault();
+});
+
+function renderDock() {
+  const items = ui.mode === 'solo'
+    ? [['sound', ui.sound ? '🔊' : '🔈', ui.sound ? 'Sound on' : 'Sound off'], ['new', '🔄', 'New game'], ['help', '❓', 'Rules'], ['leave', '⏻', 'Leave']]
+    : [['mic', '🎤', 'Join voice'], ['voices', '🔊', 'Voices'], ['help', '❓', 'Rules'], ['leave', '⏻', 'Leave']];
+  $('dock').innerHTML = items.map(([k, i, t]) => '<button class="db' + (k === 'leave' ? ' warn' : '') + '" data-dock="' + k + '"><i>' + i + '</i>' + t + '</button>').join('');
+  paintVoiceButtons();
+}
+$('dock').addEventListener('click', e => {
+  const b = e.target.closest('[data-dock]'); if (!b) return;
+  const k = b.dataset.dock;
+  if (k === 'sound') { ui.sound = !ui.sound; store.sound = ui.sound; save(); renderDock(); }
+  else if (k === 'new') { if (ui.host) { resetTable(); ui.host.start(); } }
+  else if (k === 'help') $('dHow').showModal();
+  else if (k === 'leave') backHome('');
+  else if (k === 'mic') voice.start();
+  else if (k === 'voices') { renderVoiceList(); $('dVoice').showModal(); }
+});
+
+function renderOver() {
+  const v = ui.view, o = $('over');
+  if (!v.over || ui.banner || ui.queue.length) { o.hidden = true; return; }
+  o.hidden = false;
+  const order = v.finished.map(i => '<li>' + esc(i === v.me ? 'You' : v.players[i].name) + '</li>').join('');
+  const head = v.loser < 0 ? '<h2>It\u2019s a tie</h2><p>Everyone ran out of cards together.</p>'
+    : v.loser === v.me ? '<h2>You\u2019re the Ladh!</h2><p>You were left with ' + v.players[v.loser].count + ' cards.</p>'
+    : '<h2>' + esc(v.players[v.loser].name.replace(' (bot)', '')) + ' is the Ladh</h2><p>Left with ' + v.players[v.loser].count + ' cards.</p>';
+  const canDeal = ui.mode !== 'client';
+  o.innerHTML = '<div class="box"><div class="k">GAME OVER</div>' + head + (order ? '<p style="margin:10px 0 0;font-weight:800">Got away safely</p><ol>' + order + '</ol>' : '') +
+    (canDeal ? '<button class="btn main" id="bAgain">Play again</button>' : '<p class="note">Waiting for the host to start another game.</p>') +
+    '<button class="btn" id="bHome2">Back to start</button></div>';
+  if (canDeal) $('bAgain').addEventListener('click', () => { resetTable(); ui.host.start(); });
+  $('bHome2').addEventListener('click', () => backHome(''));
+}
+
+/* ---------------- Dialogs ---------------- */
+$('bHowHome').addEventListener('click', () => $('dHow').showModal());
+$('bHowGame').addEventListener('click', () => $('dHow').showModal());
+$('howClose').addEventListener('click', () => $('dHow').close());
+$('bPile').addEventListener('click', () => {
+  const d = ui.view ? ui.view.discard : [];
+  $('pileTxt').textContent = d.length ? d.length + ' of 52 cards are out of the game.' : 'No cards thrown away yet.';
+  $('pileCards').innerHTML = d.map(c => cardHTML(c)).join('');
+  $('dPile').showModal();
+});
+$('pileClose').addEventListener('click', () => $('dPile').close());
+document.querySelectorAll('dialog').forEach(d => d.addEventListener('click', e => { if (e.target === d) d.close(); }));
+
+show('sHome');
+}
