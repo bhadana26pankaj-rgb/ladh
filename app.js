@@ -416,7 +416,7 @@ async function pump() {
       ev.cut ? sfx.cut() : sfx.throw();
       if (ev.type === 'play') {
         ui.view = view; ui.shown = view.trick.slice(); ui.sent = false;
-        renderGame(); flyIn(fromRect, f);
+        const prev = trickRects(); renderGame(); shiftTrick(prev); flyIn(fromRect, f);
         if (view.current === view.me && !view.over) sfx.turn();
         await wait(400 * f);
       } else {
@@ -426,7 +426,7 @@ async function pump() {
         if (ev.p === temp.me) temp.hand = temp.hand.filter(c => !(c.s === ev.card.s && c.r === ev.card.r));
         temp.legal = []; temp.current = -1;
         ui.view = temp; ui.shown = r.cards; ui.sent = true;
-        renderGame(); flyIn(fromRect, f);
+        const prev = trickRects(); renderGame(); shiftTrick(prev); flyIn(fromRect, f);
         await wait(400 * f);
         ui.banner = r.cut
           ? { cut: true, text: 'CUT!', sub: shortName(r.collector, view) + ' picks up ' + r.cards.length + ' cards' }
@@ -435,9 +435,9 @@ async function pump() {
         r.cut ? sfx.cut() : sfx.clean();
         await wait(850 * f);
         ui.banner = null; renderCenter();
-        flyOut(r.cut ? seatEl(r.collector) : null, 650 * f);
+        flyOut(r.cut ? seatEl(r.collector) : $('dpile'), 360 * f);
         if (r.cut) { badge(r.collector, '+' + r.cards.length + ' PICKED UP', 'col', 2000); sfx.collect(); }
-        await wait(650 * f);
+        await wait(420 * f);
         ui.view = view; ui.shown = []; ui.sent = false;
         r.newlyOut.forEach(i => badge(i, 'SAFE!', 'safe', 2500));
         if (r.newlyOut.length) sfx.out();
@@ -460,22 +460,17 @@ function badgeHTML(b) {
   if (b.card) return '<span class="badge ' + b.kind + '" aria-label="' + esc(b.text) + '">' + cardHTML(b.card) + '</span>';
   return '<span class="badge ' + b.kind + '">' + esc(b.text) + '</span>';
 }
-// Rubber stamp slammed onto the Ladh's spot at the end of a game.
+// Big rubber stamp slammed onto the middle of the screen when a game ends with a Ladh.
 async function stamp(seat) {
-  const app = $('app'), target = seatEl(seat);
-  if (!target) return;
-  const a = app.getBoundingClientRect(), r = target.getBoundingClientRect();
+  const app = $('app');
   const el = document.createElement('div');
   el.className = 'stamp';
   el.setAttribute('role', 'img');
   el.setAttribute('aria-label', 'Ladh, approved by Major');
   el.innerHTML = '<b>LADH</b><small>Approved by Major</small>';
-  const x = Math.min(Math.max(r.left + r.width / 2 - a.left, 100), a.width - 100);
-  const y = Math.min(Math.max(r.top + r.height / 2 - a.top, 70), a.height - 70);
-  el.style.left = x + 'px'; el.style.top = y + 'px';
   app.appendChild(el);
   setTimeout(() => { sfx.thud(); if (navigator.vibrate) try { navigator.vibrate(40); } catch (e) {} }, 230);
-  await wait(reduced() ? 1200 : 2300);
+  await wait(reduced() ? 1400 : 2600);
   el.remove();
 }
 
@@ -485,30 +480,36 @@ function badge(seat, text, kind, ms, card) {
   setTimeout(() => { if (ui.badges[seat] === b) { delete ui.badges[seat]; repaintSeats(); } }, ms);
 }
 
+// Cards move in straight lines: from the player to the middle, and from the middle to the pile or the collector.
+function trickRects() { return [...document.querySelectorAll('#center .slot .card')].map(c => c.getBoundingClientRect()); }
+function shiftTrick(prev) {
+  if (reduced() || !prev.length) return;
+  const now = document.querySelectorAll('#center .slot .card');
+  prev.forEach((r, i) => {
+    const c = now[i]; if (!c) return;
+    const n = c.getBoundingClientRect(), dx = r.left - n.left, dy = r.top - n.top;
+    if (Math.abs(dx) + Math.abs(dy) > 1) c.animate([{ transform: 'translate(' + dx + 'px,' + dy + 'px)' }, { transform: 'none' }], { duration: 260, easing: 'cubic-bezier(.2,.7,.3,1)' });
+  });
+}
 function flyIn(from, f) {
-  // Simple and straight: the card slides from where it was played onto the table.
   if (!from || reduced()) return;
   const el = document.querySelector('#center .slot:last-child .card');
   if (!el) return;
   const to = el.getBoundingClientRect();
   const dx = from.left + from.width / 2 - (to.left + to.width / 2), dy = from.top + from.height / 2 - (to.top + to.height / 2);
-  el.animate([{ transform: 'translate(' + dx + 'px,' + dy + 'px)' }, { transform: 'none' }],
-    { duration: Math.max(260, 480 * f), easing: 'cubic-bezier(.25,.8,.25,1)' });
+  const s0 = Math.max(.5, Math.min(1.3, (from.width || to.width) / to.width));
+  el.animate([{ transform: 'translate(' + dx + 'px,' + dy + 'px) scale(' + s0 + ')' }, { transform: 'none' }],
+    { duration: Math.max(200, 320 * f), easing: 'cubic-bezier(.2,.7,.3,1)' });
 }
 function flyOut(target, dur) {
-  if (reduced()) return;
-  if (!target) {
-    // Clean round: the cards gently fade away where they lie.
-    document.querySelectorAll('#center .card').forEach(c => c.animate([{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'translateY(-10px) scale(.92)' }],
-      { duration: dur, easing: 'ease-out', fill: 'forwards' }));
-    return;
-  }
+  if (reduced() || !target) return;
   const t = target.getBoundingClientRect();
-  document.querySelectorAll('#center .card').forEach(c => {
+  document.querySelectorAll('#center .slot .card').forEach((c, i) => {
     const r = c.getBoundingClientRect();
     const dx = t.left + t.width / 2 - (r.left + r.width / 2), dy = t.top + t.height / 2 - (r.top + r.height / 2);
-    c.animate([{ transform: 'none', opacity: 1 }, { transform: 'translate(' + dx + 'px,' + dy + 'px)', opacity: 0 }],
-      { duration: dur, easing: 'cubic-bezier(.55,0,.45,1)', fill: 'forwards' });
+    const sc = Math.max(.35, Math.min(1, t.height / r.height));
+    c.animate([{ transform: 'none' }, { transform: 'translate(' + dx + 'px,' + dy + 'px) scale(' + sc + ')' }],
+      { duration: dur, delay: i * 25, easing: 'cubic-bezier(.4,0,.2,1)', fill: 'forwards' });
   });
 }
 
@@ -522,6 +523,7 @@ function renderGame() {
   $('gSub').textContent = m ? 'Game ' + Math.min(m.played + (v.over ? 0 : 1), m.length) + ' of ' + m.length : '';
   if ($('dScore').open) renderScore();
   $('pileN').textContent = v.discard.length;
+  $('dpile').classList.toggle('has', v.discard.length > 0);
   repaintSeats(); renderCenter(); renderMe(); renderDock(); renderOver();
 }
 
@@ -533,9 +535,9 @@ function repaintSeats() {
     const b = ui.badges[i];
     const lob = ui.lobby && ui.lobby.seats[i];
     const mic = ui.mode === 'solo' ? '' : micIcon(lob ? lob.mic : p.mic, voice.mutedSeat(i));
-    const status = p.out ? '<span class="cnt safe">Safe</span>' : '<span class="cnt"><i></i>' + p.count + '</span>';
+    const status = p.out ? '<span class="cnt safe">Safe</span>' : '';
     const gone = !p.connected && p.kind === 'human' ? ' (left)' : '';
-    return '<button class="seat' + (p.out ? ' out' : '') + '" data-seat="' + i + '" aria-label="' + esc(p.name + ', ' + (p.out ? 'safe' : p.count + ' cards')) + '">' +
+    return '<button class="seat' + (p.out ? ' out' : '') + '" data-seat="' + i + '" aria-label="' + esc(p.name + (p.out ? ', safe' : '')) + '">' +
       badgeHTML(b) +
       '<span class="av' + (turn ? ' turn' : '') + (voice.talking(i) ? ' talk' : '') + '" style="background:' + p.color + '">' + initial(p.name) + mic + '</span>' +
       '<span class="nm">' + esc(p.name.replace(' (bot)', '')) + gone + '</span>' + status + '</button>';
@@ -792,6 +794,7 @@ $('bPile').addEventListener('click', () => {
   $('dPile').showModal();
 });
 $('pileClose').addEventListener('click', () => $('dPile').close());
+$('dpile').addEventListener('click', () => $('bPile').click());
 document.querySelectorAll('dialog').forEach(d => d.addEventListener('click', e => { if (e.target === d) d.close(); }));
 
 show('sHome');
