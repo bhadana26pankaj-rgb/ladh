@@ -345,16 +345,21 @@ const voice = {
 };
 document.addEventListener('click', () => { Object.values(voice.audios).forEach(a => { if (a.paused) a.play().catch(() => {}); }); }, true);
 
+// ON/OFF switch in the style of a hardware toggle.
+function tgHTML(on, attrs, label, aria) {
+  return '<button class="tg' + (on ? ' on' : '') + '" role="switch" aria-checked="' + on + '" aria-label="' + esc(aria) + '" title="' + esc(aria) + '" ' + attrs + '><span class="lab">' + label + '</span></button>';
+}
+function setTg(el, on, label, aria) {
+  if (!el) return;
+  el.classList.toggle('on', on); el.setAttribute('aria-checked', on);
+  el.querySelector('.lab').textContent = label;
+  if (aria) { el.setAttribute('aria-label', aria); el.title = aria; }
+}
 function paintVoiceButtons() {
-  const b = $('bVoiceLobby');
-  b.textContent = !voice.stream ? '🎤 Join voice chat' : voice.on ? '🎤 Mic on (tap to mute)' : '🔇 Mic muted (tap to talk)';
-  const d = document.querySelector('[data-dock=mic]');
-  if (d) {
-    d.className = 'ib ' + (voice.stream ? (voice.on ? 'live' : 'off') : '');
-    d.textContent = voice.stream && !voice.on ? '🔇' : '🎤';
-    d.setAttribute('aria-label', !voice.stream ? 'Join voice chat' : voice.on ? 'Mic on, tap to mute' : 'Mic muted, tap to talk');
-    d.title = d.getAttribute('aria-label');
-  }
+  const live = !!(voice.stream && voice.on);
+  setTg($('bVoiceLobby'), live, live ? 'ON' : 'OFF');
+  $('voiceLbl').textContent = !voice.stream ? '🎤 Voice chat' : voice.on ? '🎤 Voice chat: mic on' : '🔇 Voice chat: muted';
+  setTg(document.querySelector('[data-dock=mic]'), live, '🎤', !voice.stream ? 'Join voice chat' : voice.on ? 'Mic on, tap to mute' : 'Mic muted, tap to talk');
 }
 $('bVoiceLobby').addEventListener('click', () => voice.start());
 
@@ -365,8 +370,8 @@ function renderVoiceList() {
     const p = voice.peers().find(x => x.seat === i);
     const status = i === lb.you ? (voice.stream ? (voice.on ? 'You, mic on' : 'You, muted') : 'You, not in voice') : s.kind === 'bot' ? 'Bot' : s.mic === 'on' ? 'Talking allowed' : s.mic === 'off' ? 'Muted their mic' : 'Not in voice';
     let btn = '';
-    if (i === lb.you) btn = '<button class="btn small" data-me="1">' + (!voice.stream ? 'Join voice' : voice.on ? 'Mute me' : 'Unmute me') + '</button>';
-    else if (p) btn = '<button class="btn small" data-mute="' + esc(p.id) + '">' + (voice.muted.has(p.id) ? 'Unmute' : 'Mute') + '</button>';
+    if (i === lb.you) { const on = !!(voice.stream && voice.on); btn = tgHTML(on, 'data-me="1"', on ? 'ON' : 'OFF', 'Your mic'); }
+    else if (p) { const on = !voice.muted.has(p.id); btn = tgHTML(on, 'data-mute="' + esc(p.id) + '"', on ? 'ON' : 'OFF', 'Hear ' + s.name); }
     return '<div class="vrow"><span class="av" style="background:' + s.color + '">' + initial(s.name) + '</span><span class="nm">' + esc(s.name) + '<br><small>' + status + '</small></span>' + btn + '</div>';
   }).join('');
   $('voiceList').innerHTML = rows;
@@ -619,9 +624,10 @@ $('me').addEventListener('keydown', e => {
 
 function renderDock() {
   const items = ui.mode === 'solo'
-    ? [['sound', ui.sound ? '🔊' : '🔈', ui.sound ? 'Sound on' : 'Sound off'], ['new', '🔄', 'New game'], ['help', '?', 'How to play'], ['leave', '✕', 'Leave game']]
-    : [['mic', '🎤', 'Join voice chat'], ['voices', '👥', 'Voices'], ['help', '?', 'How to play'], ['leave', '✕', 'Leave room']];
-  $('topBtns').innerHTML = items.map(([k, i, t]) => '<button class="ib' + (k === 'leave' ? ' warn' : '') + '" data-dock="' + k + '" aria-label="' + t + '" title="' + t + '">' + i + '</button>').join('');
+    ? [['new', '↻', 'New game'], ['help', '?', 'How to play'], ['leave', '✕', 'Leave game']]
+    : [['voices', '👥', 'Voices'], ['help', '?', 'How to play'], ['leave', '✕', 'Leave room']];
+  const sw = ui.mode === 'solo' ? tgHTML(ui.sound, 'data-dock="sound"', '🔊', 'Sound') : tgHTML(false, 'data-dock="mic"', '🎤', 'Join voice chat');
+  $('topBtns').innerHTML = sw + items.map(([k, i, t]) => '<button class="ib" data-dock="' + k + '" aria-label="' + t + '" title="' + t + '">' + i + '</button>').join('');
   paintVoiceButtons();
 }
 $('topBtns').addEventListener('click', e => {
