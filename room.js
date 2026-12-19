@@ -60,13 +60,43 @@
       this.g = null;
       this.timer = 0;
       this.games = 0;
+      this.matchLen = [3, 4, 5].includes(opts.matchLen) ? opts.matchLen : 3;
+      this.match = null;   // { length, games: [{ pts: [...], ladh }], done }
     }
+
+    // Points per game: first player out gets the most (players - 1), the Ladh gets 0.
+    record() {
+      const g = this.g, pts = new Array(g.n).fill(0);
+      g.finished.forEach((seat, k) => { pts[seat] = g.n - 1 - k; });
+      if (g.loser >= 0) pts[g.loser] = 0;
+      this.match.games.push({ pts, ladh: g.loser });
+      if (this.match.games.length >= this.match.length) this.match.done = true;
+    }
+
+    matchView() {
+      const m = this.match; if (!m) return null;
+      const n = this.seats.length;
+      const totals = new Array(n).fill(0), ladh = new Array(n).fill(0);
+      m.games.forEach(gm => { gm.pts.forEach((p, i) => { totals[i] += p; }); if (gm.ladh >= 0) ladh[gm.ladh]++; });
+      let winners = [];
+      if (m.done) {
+        const best = Math.max(...totals);
+        const tied = totals.map((t, i) => i).filter(i => totals[i] === best);
+        const fewest = Math.min(...tied.map(i => ladh[i]));
+        winners = tied.filter(i => ladh[i] === fewest);
+      }
+      return { length: m.length, played: m.games.length, games: m.games.map(x => ({ pts: x.pts.slice(), ladh: x.ladh })), totals, ladh, done: m.done, winners };
+    }
+
+    setMatchLen(n) { if ([3, 4, 5].includes(n) && (!this.match || this.match.done)) { this.matchLen = n; this.broadcastLobby(); } }
+
+    newMatch() { this.match = null; this.start(); }
 
     get started() { return !!this.g; }
 
     lobby(forSeat) {
       return {
-        code: this.code, cap: this.cap, rules: this.rules, started: this.started, you: forSeat,
+        code: this.code, cap: this.cap, rules: this.rules, started: this.started, you: forSeat, matchLen: this.matchLen,
         seats: this.seats.map((s, i) => s ? { name: s.name, kind: s.kind, connected: s.connected !== false, mic: s.mic || 'none', peerId: s.peerId || '', color: COLORS[i] } : null)
       };
     }
@@ -136,6 +166,7 @@
     start(seed) {
       this.fillBots();
       clearTimeout(this.timer);
+      if (!this.match || this.match.done) this.match = { length: this.matchLen, games: [], done: false };
       this.games++;
       this.seed = seed == null ? Math.floor(Math.random() * 1000000) : seed;
       this.g = L.newGame({
@@ -171,6 +202,7 @@
       if (!g || g.over || seat !== g.current || !card) return false;
       let ev;
       try { ev = L.play(g, seat, { s: card.s, r: card.r }); } catch (e) { return false; }
+      if (g.over && this.match) this.record();
       const last = ev.type === 'trick' ? ev.result.cards[ev.result.cards.length - 1] : g.trick[g.trick.length - 1];
       const out = { type: ev.type === 'trick' ? 'trick' : 'play', p: seat, card: plainCard(last.card), cut: !!last.cut };
       if (ev.type === 'trick') {
@@ -200,7 +232,7 @@
     emit(ev) {
       const t = timing(this.speed);
       this.seats.forEach((s, i) => {
-        const view = buildView(this.g, i, this.seats, { code: this.code, online: !!this.o.online, f: t.f, host: i === 0 });
+        const view = buildView(this.g, i, this.seats, { code: this.code, online: !!this.o.online, f: t.f, host: i === 0, match: this.matchView() });
         if (i === 0) this.o.onEvent && this.o.onEvent(ev, view);
         else if (s.kind === 'human' && s.connected) this.o.send(s.conn, { t: 'ev', ev, view });
       });

@@ -156,6 +156,21 @@ dialog h2{font-size:28px;margin-bottom:10px}
 .vrow{display:flex;align-items:center;gap:10px;padding:8px 0;border-bottom:1px solid var(--line)}
 .vrow .nm{font-weight:800;flex:1}
 .vrow small{color:var(--muted);font-weight:700}
+#dScore{max-height:62dvh}
+.scorewrap{overflow-x:auto;border-radius:14px;border:1px solid var(--line)}
+table.score{width:100%;border-collapse:collapse;font-size:15px}
+table.score th,table.score td{padding:9px 8px;text-align:center;border-bottom:1px solid #ffffff1a;white-space:nowrap}
+table.score th{font-size:12px;color:var(--muted);font-weight:800}
+table.score td:first-child,table.score th:first-child{text-align:left}
+table.score td.tot{font:800 18px "Baloo 2";color:var(--gold2)}
+table.score tr.lead td{background:#ffffff12}
+table.score td.lx span{display:inline-block;min-width:26px;padding:2px 7px;border-radius:8px;background:var(--cut);color:#fff;font-weight:800}
+table.score td.lc span{display:inline-block;min-width:26px;padding:2px 7px;border-radius:8px;font-weight:800}
+table.score td.lc span.has{background:#ffffffee;color:var(--cut)}
+.ladhlog{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
+.ladhlog span{font-weight:800;font-size:13px;padding:4px 10px;border-radius:999px;background:var(--cut);color:#fff}
+.over .tot{display:flex;flex-direction:column;gap:4px;margin:10px 0 14px;text-align:left}
+.over .tot div{display:flex;justify-content:space-between;font-weight:800;background:#ffffff10;border-radius:10px;padding:6px 10px}
 .pile{display:flex;flex-wrap:wrap;gap:5px;margin:8px 0 14px}
 .pile .card{--w:40px}
 .toast{position:absolute;left:50%;bottom:150px;transform:translateX(-50%);background:linear-gradient(#f7dc8c,var(--gold));color:#3a2606;font-weight:800;font-size:14px;padding:8px 14px;border-radius:999px;z-index:40;box-shadow:0 6px 16px #0007;max-width:90%;text-align:center}
@@ -200,7 +215,7 @@ dialog h2{font-size:28px;margin-bottom:10px}
 
   <!-- Game -->
   <section class="screen" id="sGame" hidden>
-    <div class="top"><span class="chip" id="gChip">Practice</span><button class="ib" id="bPile" style="font-family:Bitter,serif" aria-label="Thrown away cards" title="Thrown away cards">0</button><span id="topBtns" style="display:contents"></span></div>
+    <div class="top"><button class="ib" id="bBack" aria-label="Back" title="Back" style="font-size:24px;line-height:1">‹</button><span class="chip" id="gChip">Practice</span><button class="ib" id="bPile" style="font-family:Bitter,serif" aria-label="Thrown away cards" title="Thrown away cards">0</button><span id="topBtns" style="display:contents"></span></div>
     <div class="players" id="seatsEl"></div>
     <div class="play" id="center" aria-live="polite"></div>
     <div class="me" id="me"></div>
@@ -232,6 +247,8 @@ dialog h2{font-size:28px;margin-bottom:10px}
 <dialog id="dCreate" aria-labelledby="createT">
   <h2 id="createT">How many players?</h2>
   <div class="seg" id="segCap"><button data-cap="4">4</button><button data-cap="5">5</button><button data-cap="6">6</button></div>
+  <label style="margin-top:14px">Games in the match</label>
+  <div class="seg" id="segLen"><button data-len="3">3</button><button data-len="4">4</button><button data-len="5">5</button></div>
   <p class="note" style="margin-top:12px">Empty seats can be filled with bots before you start.</p>
   <button class="btn main" id="createGo" style="margin-top:12px">Create room</button>
   <button class="link" id="createCancel" style="width:100%">Cancel</button>
@@ -241,10 +258,27 @@ dialog h2{font-size:28px;margin-bottom:10px}
   <h2 id="soloT">Practice with bots</h2>
   <label>Players at the table</label>
   <div class="seg" id="segSolo"><button data-n="2">2</button><button data-n="3">3</button><button data-n="4">4</button><button data-n="5">5</button><button data-n="6">6</button></div>
+  <label style="margin-top:14px">Games in the match</label>
+  <div class="seg" id="segLenSolo"><button data-len="3">3</button><button data-len="4">4</button><button data-len="5">5</button></div>
   <label style="margin-top:14px">Bot speed</label>
   <div class="seg" id="segSpeed"><button data-speed="1">Normal</button><button data-speed="2">Fast</button><button data-speed="4">Very fast</button></div>
   <button class="btn main" id="soloGo" style="margin-top:16px">Start</button>
   <button class="link" id="soloCancel" style="width:100%">Cancel</button>
+</dialog>
+
+<dialog id="dScore" aria-labelledby="scoreT">
+  <div class="row" style="align-items:center;margin-bottom:6px"><button class="ib" id="scoreBack" aria-label="Back" style="font-size:24px;line-height:1">‹</button><h2 id="scoreT" style="margin:0;flex:1">Scorecard</h2></div>
+  <p id="scoreSub" style="margin:0 0 8px;color:var(--muted);font-weight:700"></p>
+  <div class="scorewrap"><table class="score" id="scoreTable"></table></div>
+  <div class="ladhlog" id="ladhLog"></div>
+  <p class="note" style="margin-top:12px">Each game, the first player out gets the most points and the Ladh gets 0. Most points after the last game wins.</p>
+</dialog>
+
+<dialog id="dLeave" aria-labelledby="leaveT">
+  <h2 id="leaveT">Leave this game?</h2>
+  <p id="leaveTxt" style="margin:0 0 14px"></p>
+  <button class="btn main" id="leaveStay">Stay</button>
+  <button class="btn" id="leaveGo" style="margin-top:10px">Leave</button>
 </dialog>
 
 <dialog id="dPile" aria-labelledby="pileT">

@@ -19,6 +19,7 @@ const ui = {
   queue: [], animating: false, sent: false,
   solo: { n: store.n || 4, free: !!store.free, speed: store.speed || 1 },
   cap: store.cap || 4,
+  len: [3, 4, 5].includes(store.len) ? store.len : 3,
   sound: store.sound !== false
 };
 
@@ -89,12 +90,13 @@ function seg(id, attr, value, onPick) {
 $('bSolo').addEventListener('click', () => {
   seg('segSolo', 'n', ui.solo.n, v => { ui.solo.n = +v; });
   seg('segSpeed', 'speed', ui.solo.speed, v => { ui.solo.speed = +v; });
+  seg('segLenSolo', 'len', ui.len, v => { ui.len = +v; });
   $('dSolo').showModal();
 });
 $('soloCancel').addEventListener('click', () => $('dSolo').close());
 $('soloGo').addEventListener('click', () => {
   $('dSolo').close();
-  Object.assign(store, { n: ui.solo.n, free: ui.solo.free, speed: ui.solo.speed }); save();
+  Object.assign(store, { n: ui.solo.n, free: ui.solo.free, speed: ui.solo.speed, len: ui.len }); save();
   startSolo();
 });
 function startSolo() {
@@ -102,7 +104,7 @@ function startSolo() {
   actx();
   ui.mode = 'solo';
   ui.host = new R.Host({
-    name: myName(), cap: ui.solo.n, speed: ui.solo.speed, rules: { freeChoice: false, immediateCut: true },
+    name: myName(), cap: ui.solo.n, speed: ui.solo.speed, matchLen: ui.len, rules: { freeChoice: false, immediateCut: true },
     send: () => {}, onLobby: () => {}, onEvent: onEvent
   });
   resetTable();
@@ -134,10 +136,11 @@ $('bCreate').addEventListener('click', () => {
   homeError('');
   if (!onlineOK) { homeError('Playing with friends needs the game opened as its own website.'); return; }
   seg('segCap', 'cap', ui.cap, v => { ui.cap = +v; });
+  seg('segLen', 'len', ui.len, v => { ui.len = +v; });
   $('dCreate').showModal();
 });
 $('createCancel').addEventListener('click', () => $('dCreate').close());
-$('createGo').addEventListener('click', () => { $('dCreate').close(); store.cap = ui.cap; save(); createRoom(0); });
+$('createGo').addEventListener('click', () => { $('dCreate').close(); store.cap = ui.cap; store.len = ui.len; save(); createRoom(0); });
 
 function createRoom(tries) {
   leaveAll();
@@ -149,7 +152,7 @@ function createRoom(tries) {
     $('bCreate').disabled = false; $('bCreate').textContent = 'Create a room';
     ui.mode = 'host';
     ui.host = new R.Host({
-      name: myName(), cap: ui.cap, code, online: true, speed: 1, rules: { freeChoice: false, immediateCut: true },
+      name: myName(), cap: ui.cap, code, online: true, speed: 1, matchLen: ui.len, rules: { freeChoice: false, immediateCut: true },
       send: (id, msg) => { const c = conns[id]; if (c && c.open) try { c.send(msg); } catch (e) {} },
       onLobby: lobby => { ui.lobby = lobby; renderLobby(); voice.sync(); },
       onEvent: onEvent
@@ -476,7 +479,9 @@ function shortName(i, v) { v = v || ui.view; if (!v || !v.players[i]) return '';
 
 function renderGame() {
   const v = ui.view; if (!v) return;
-  $('gChip').textContent = ui.mode === 'solo' ? 'Practice' : 'Room ' + (v.code || '');
+  const m = v.match;
+  $('gChip').textContent = (ui.mode === 'solo' ? 'Practice' : 'Room ' + (v.code || '')) + (m ? ' · Game ' + Math.min(m.played + (v.over ? 0 : 1), m.length) + '/' + m.length : '');
+  if ($('dScore').open) renderScore();
   $('bPile').textContent = v.discard.length;
   repaintSeats(); renderCenter(); renderMe(); renderDock(); renderOver();
 }
@@ -624,8 +629,8 @@ $('me').addEventListener('keydown', e => {
 
 function renderDock() {
   const items = ui.mode === 'solo'
-    ? [['new', '↻', 'New game'], ['help', '?', 'How to play'], ['leave', '✕', 'Leave game']]
-    : [['voices', '👥', 'Voices'], ['help', '?', 'How to play'], ['leave', '✕', 'Leave room']];
+    ? [['score', '🏆', 'Scorecard'], ['new', '↻', 'New match']]
+    : [['score', '🏆', 'Scorecard'], ['voices', '👥', 'Voices']];
   const sw = ui.mode === 'solo' ? tgHTML(ui.sound, 'data-dock="sound"', '🔊', 'Sound') : tgHTML(false, 'data-dock="mic"', '🎤', 'Join voice chat');
   $('topBtns').innerHTML = sw + items.map(([k, i, t]) => '<button class="ib" data-dock="' + k + '" aria-label="' + t + '" title="' + t + '">' + i + '</button>').join('');
   paintVoiceButtons();
@@ -634,9 +639,8 @@ $('topBtns').addEventListener('click', e => {
   const b = e.target.closest('[data-dock]'); if (!b) return;
   const k = b.dataset.dock;
   if (k === 'sound') { ui.sound = !ui.sound; store.sound = ui.sound; save(); renderDock(); }
-  else if (k === 'new') { if (ui.host) { resetTable(); ui.host.start(); } }
-  else if (k === 'help') $('dHow').showModal();
-  else if (k === 'leave') backHome('');
+  else if (k === 'new') { if (ui.host) { resetTable(); ui.host.newMatch(); } }
+  else if (k === 'score') { renderScore(); $('dScore').showModal(); }
   else if (k === 'mic') voice.start();
   else if (k === 'voices') { renderVoiceList(); $('dVoice').showModal(); }
 });
@@ -645,17 +649,59 @@ function renderOver() {
   const v = ui.view, o = $('over');
   if (!v.over || ui.banner || ui.queue.length) { o.hidden = true; return; }
   o.hidden = false;
-  const order = v.finished.map(i => '<li>' + esc(i === v.me ? 'You' : v.players[i].name) + '</li>').join('');
-  const head = v.loser < 0 ? '<h2>It\u2019s a tie</h2><p>Everyone ran out of cards together.</p>'
-    : v.loser === v.me ? '<h2>You\u2019re the Ladh!</h2><p>You were left with ' + v.players[v.loser].count + ' cards.</p>'
-    : '<h2>' + esc(v.players[v.loser].name.replace(' (bot)', '')) + ' is the Ladh</h2><p>Left with ' + v.players[v.loser].count + ' cards.</p>';
+  const name = i => i === v.me ? 'You' : v.players[i].name.replace(' (bot)', '');
+  const m = v.match;
+  let head;
+  if (m && m.done) {
+    const w = m.winners;
+    head = '<div class="k">MATCH OVER</div><h2>' + (w.includes(v.me) ? (w.length > 1 ? 'You share the win!' : 'You win the match!') : esc(w.map(name).join(' & ')) + (w.length > 1 ? ' win' : ' wins')) + '</h2>' +
+      '<p>' + m.length + ' games played. This game\u2019s Ladh: ' + (v.loser < 0 ? 'nobody' : esc(name(v.loser))) + '.</p>';
+  } else {
+    head = '<div class="k">' + (m ? 'GAME ' + m.played + ' OF ' + m.length : 'GAME OVER') + '</div>' +
+      (v.loser < 0 ? '<h2>It\u2019s a tie</h2><p>Everyone ran out of cards together.</p>'
+        : v.loser === v.me ? '<h2>You\u2019re the Ladh!</h2><p>You were left with ' + v.players[v.loser].count + ' cards.</p>'
+        : '<h2>' + esc(name(v.loser)) + ' is the Ladh</h2><p>Left with ' + v.players[v.loser].count + ' cards.</p>');
+  }
+  let table = '';
+  if (m) {
+    const order = m.totals.map((t, i) => i).sort((a, b) => m.totals[b] - m.totals[a] || m.ladh[a] - m.ladh[b]);
+    table = '<div class="tot">' + order.map(i => '<div><span>' + esc(name(i)) + (m.ladh[i] ? ' <b style="color:#fff;background:var(--cut);border-radius:6px;padding:0 6px;font-size:12px">Ladh ×' + m.ladh[i] + '</b>' : '') + '</span><span>' + m.totals[i] + ' pts</span></div>').join('') + '</div>';
+  }
   const canDeal = ui.mode !== 'client';
-  o.innerHTML = '<div class="box"><div class="k">GAME OVER</div>' + head + (order ? '<p style="margin:10px 0 0;font-weight:800">Got away safely</p><ol>' + order + '</ol>' : '') +
-    (canDeal ? '<button class="btn main" id="bAgain">Play again</button>' : '<p class="note">Waiting for the host to start another game.</p>') +
-    '<button class="btn" id="bHome2">Back to start</button></div>';
-  if (canDeal) $('bAgain').addEventListener('click', () => { resetTable(); ui.host.start(); });
-  $('bHome2').addEventListener('click', () => backHome(''));
+  const next = m && !m.done ? 'Next game (' + (m.played + 1) + ' of ' + m.length + ')' : 'New match';
+  o.innerHTML = '<div class="box">' + head + table +
+    (canDeal ? '<button class="btn main" id="bAgain">' + next + '</button>' : '<p class="note">Waiting for the host to start the ' + (m && !m.done ? 'next game' : 'next match') + '.</p>') +
+    '<button class="btn" id="bScore2" style="margin-top:8px">Scorecard</button></div>';
+  if (canDeal) $('bAgain').addEventListener('click', () => { resetTable(); m && m.done ? ui.host.newMatch() : ui.host.start(); });
+  $('bScore2').addEventListener('click', () => { renderScore(); $('dScore').showModal(); });
 }
+
+function renderScore() {
+  const v = ui.view, m = v && v.match;
+  if (!m) { $('scoreSub').textContent = 'No games yet.'; $('scoreTable').innerHTML = ''; $('ladhLog').innerHTML = ''; return; }
+  const name = i => i === v.me ? 'You' : v.players[i].name.replace(' (bot)', '');
+  $('scoreSub').textContent = 'Game ' + Math.min(m.played + (v.over ? 0 : 1), m.length) + ' of ' + m.length + (m.done ? ' \u2022 match over' : '');
+  const best = Math.max(...m.totals);
+  const cols = []; for (let k = 0; k < m.length; k++) cols.push(k);
+  const order = m.totals.map((t, i) => i).sort((a, b) => m.totals[b] - m.totals[a] || m.ladh[a] - m.ladh[b]);
+  $('scoreTable').innerHTML = '<thead><tr><th>Player</th>' + cols.map(k => '<th>G' + (k + 1) + '</th>').join('') + '<th>Ladh</th><th>Total</th></tr></thead><tbody>' +
+    order.map(i => '<tr' + (m.played && m.totals[i] === best ? ' class="lead"' : '') + '><td>' + esc(name(i)) + '</td>' +
+      cols.map(k => { const gm = m.games[k]; return gm && gm.ladh === i ? '<td class="lx"><span>Ladh</span></td>' : '<td>' + (gm ? gm.pts[i] : '–') + '</td>'; }).join('') +
+      '<td class="lc"><span' + (m.ladh[i] ? ' class="has"' : '') + '>' + m.ladh[i] + '</span></td><td class="tot">' + m.totals[i] + '</td></tr>').join('') + '</tbody>';
+  $('ladhLog').innerHTML = m.games.length ? m.games.map((gm, k) => '<span>Game ' + (k + 1) + ' Ladh: ' + (gm.ladh < 0 ? 'nobody' : esc(name(gm.ladh))) + '</span>').join('') : '';
+}
+$('scoreBack').addEventListener('click', () => $('dScore').close());
+
+// Back: leave the game, after a check while a match is running.
+$('bBack').addEventListener('click', () => {
+  const v = ui.view;
+  if (!v || (v.over && (!v.match || v.match.done))) { backHome(''); return; }
+  $('leaveTxt').textContent = ui.mode === 'solo' ? 'The score for this match will be lost.'
+    : ui.mode === 'host' ? 'The room will close for everyone.' : 'You\u2019ll leave the room, and a bot will play your cards.';
+  $('dLeave').showModal();
+});
+$('leaveStay').addEventListener('click', () => $('dLeave').close());
+$('leaveGo').addEventListener('click', () => { $('dLeave').close(); backHome(''); });
 
 /* ---------------- Dialogs ---------------- */
 $('bHowHome').addEventListener('click', () => $('dHow').showModal());
