@@ -407,7 +407,7 @@ async function pump() {
     } else {
       const from = (ev.p === ui.view.me && (ui.dropRect || document.querySelector('#me [data-card="' + ev.card.s + ev.card.r + '"]'))) || seatEl(ev.p);
       const fromRect = from && (from.getBoundingClientRect ? from.getBoundingClientRect() : from); ui.dropRect = null;
-      badge(ev.p, (ev.cut ? 'CUTS WITH ' : 'THROWS ') + L.cardLabel(ev.card), ev.cut ? 'cut' : '', 2500);
+      badge(ev.p, L.cardLabel(ev.card), 'cardb' + (ev.cut ? ' cutb' : ''), 2500, ev.card);
       ev.cut ? sfx.cut() : sfx.throw();
       if (ev.type === 'play') {
         ui.view = view; ui.shown = view.trick.slice(); ui.sent = false;
@@ -447,8 +447,14 @@ async function pump() {
   }
 }
 
-function badge(seat, text, kind, ms) {
-  const b = { text, kind };
+// A badge is a short word ("SAFE!") or, for a played card, just a small card.
+function badgeHTML(b) {
+  if (!b) return '';
+  if (b.card) return '<span class="badge ' + b.kind + '" aria-label="' + esc(b.text) + '">' + cardHTML(b.card) + '</span>';
+  return '<span class="badge ' + b.kind + '">' + esc(b.text) + '</span>';
+}
+function badge(seat, text, kind, ms, card) {
+  const b = { text, kind, card };
   ui.badges[seat] = b;
   setTimeout(() => { if (ui.badges[seat] === b) { delete ui.badges[seat]; repaintSeats(); } }, ms);
 }
@@ -497,12 +503,12 @@ function repaintSeats() {
     const status = p.out ? '<span class="cnt safe">Safe</span>' : '<span class="cnt"><i></i>' + p.count + '</span>';
     const gone = !p.connected && p.kind === 'human' ? ' (left)' : '';
     return '<button class="seat' + (p.out ? ' out' : '') + '" data-seat="' + i + '" aria-label="' + esc(p.name + ', ' + (p.out ? 'safe' : p.count + ' cards')) + '">' +
-      (b ? '<span class="badge ' + b.kind + '">' + esc(b.text) + '</span>' : '') +
+      badgeHTML(b) +
       '<span class="av' + (turn ? ' turn' : '') + (voice.talking(i) ? ' talk' : '') + '" style="background:' + p.color + '">' + initial(p.name) + mic + '</span>' +
       '<span class="nm">' + esc(p.name.replace(' (bot)', '')) + gone + '</span>' + status + '</button>';
   }).join('');
   const meBadge = $('me').querySelector('.badge'); if (meBadge) meBadge.remove();
-  const mb = ui.badges[v.me]; if (mb) $('me').insertAdjacentHTML('afterbegin', '<span class="badge ' + mb.kind + '">' + esc(mb.text) + '</span>');
+  const mb = ui.badges[v.me]; if (mb) $('me').insertAdjacentHTML('afterbegin', badgeHTML(mb));
   const meAv = $('me').querySelector('.av'); if (meAv) meAv.classList.toggle('talk', voice.talking(v.me));
 }
 $('seatsEl').addEventListener('click', e => {
@@ -555,7 +561,7 @@ function renderMe() {
     '<div class="mebar"><span class="av" style="background:' + p.color + ';width:30px;height:30px;font-size:14px">' + initial(p.name) + '</span>' +
     (p.out ? '' : '<span class="cnt"><i></i>' + v.hand.length + '</span>') + '<span class="turnline' + (go ? ' go' : '') + '">' + line + '</span></div>' +
     '<div class="hand' + (go ? ' active' : '') + '" role="group" aria-label="Your cards">' + rows.map(r => '<div class="hrow">' + r.join('') + '</div>').join('') + '</div>';
-  const mb = ui.badges[v.me]; if (mb) $('me').insertAdjacentHTML('afterbegin', '<span class="badge ' + mb.kind + '">' + esc(mb.text) + '</span>');
+  const mb = ui.badges[v.me]; if (mb) $('me').insertAdjacentHTML('afterbegin', badgeHTML(mb));
   fitHand();
   $('me').querySelectorAll('.card').forEach(b => {
     if (!b.classList.contains('ok')) { b.setAttribute('aria-disabled', 'true'); b.tabIndex = -1; }

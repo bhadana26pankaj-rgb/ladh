@@ -94,6 +94,12 @@ label{font-weight:800;font-size:14px;color:var(--muted);display:block;margin:0 0
 .badge.col{background:linear-gradient(#f7dc8c,var(--gold));color:#3a2606}
 .badge.safe{background:#2f9a5e;color:#fff;border-color:var(--ok)}
 @keyframes pop{from{transform:translateX(-50%) scale(.5);opacity:0}}
+/* played card shown as a small card next to the player */
+.badge.cardb{padding:0;background:none;border:0;box-shadow:none;left:auto;right:-6px;top:-4px;bottom:auto;transform:rotate(8deg);animation:popc .25s ease-out}
+.badge.cardb .card{--w:30px;box-shadow:0 3px 8px #0008}
+.badge.cardb.cutb .card{box-shadow:0 0 0 2px var(--cut),0 3px 8px #0008}
+#me > .badge.cardb{right:auto;left:48px;top:-30px}
+@keyframes popc{from{transform:rotate(8deg) scale(.4);opacity:0}}
 
 .play{position:relative;flex:1;min-height:220px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;margin:6px 14px;border-radius:22px;border:2px dashed transparent;transition:border-color .2s,background .2s}
 .play.drop{border-color:var(--gold2)}
