@@ -3,7 +3,7 @@
 A phone-first card game: practise against bots, or create a room for 4 to 6 friends with live voice chat.
 
 ## Files
-- `index.html` – screens and styles (beige/brown portrait design)
+- `index.html` – screens and styles (deep green portrait design)
 - `engine.js` – rules engine (A♠ opening, follow suit or cut, clean round vs pick-up, safe/out, the Ladh)
 - `room.js` – table controller: the host runs the real game; friends only see their own cards
 - `app.js` – drawing, sounds, rooms and voice
@@ -14,6 +14,8 @@ A phone-first card game: practise against bots, or create a room for 4 to 6 frie
 - No game server of your own: the host's phone runs the game, friends connect directly to it (WebRTC).
 - PeerJS's free public server (0.peerjs.com) is only used to introduce the players to each other.
 - Voice also goes directly between players. Each player can mute their own mic and mute anyone else on their own phone.
+- If a player doesn't play within 10 seconds, the host plays a legal card for them (a countdown shows by the turn line).
+- Emoji reactions above the turn line go to everyone in the room and float up by the sender's name.
 - Room links look like `https://<your-site>/#room-K7QF`.
 
 ## Hosting

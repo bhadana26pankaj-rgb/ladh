@@ -9,6 +9,7 @@
   const COLORS = ['#3f8f4f', '#3b7dd8', '#c0612b', '#7b4fb5', '#2f8a7a', '#b8406a'];
   const BOT_NAMES = ['Asha', 'Vikram', 'Meera', 'Kabir', 'Zoya', 'Arjun'];
   const SPEED_MS = { 1: 1100, 2: 600, 4: 250 };
+  const AUTO_MS = 10000;
   const plainCard = c => ({ s: c.s, r: c.r });
 
   // How long the table takes to show a finished trick, so the next move waits for it.
@@ -176,8 +177,8 @@
         freeChoice: this.rules.freeChoice, immediateCut: this.rules.immediateCut
       });
       this.broadcastLobby();
-      this.emit({ type: 'deal' });
       this.schedule();
+      this.emit({ type: 'deal' });
     }
 
     // Bots, and friends who dropped out, play by themselves.
@@ -188,12 +189,15 @@
       const g = this.g;
       if (!g || g.over) return;
       const i = g.current;
-      if (!this.autoSeat(i)) return;
       const t = timing(this.speed);
-      const wait = (this.seats[i].kind === 'bot' ? t.bot : 750) + (extraWait || 0);
       const game = this.games;
+      // People get 10 seconds (after the table has finished moving); then a legal card is played for them.
+      const human = !this.autoSeat(i);
+      const wait = human ? (extraWait || 0) + AUTO_MS : (this.seats[i].kind === 'bot' ? t.bot : 750) + (extraWait || 0);
+      this.deadline = human ? Date.now() + wait : 0;
+      const hand = g.hand, played = g.trick.length;
       this.timer = setTimeout(() => {
-        if (this.games !== game || g.over || g.current !== i || !this.autoSeat(i)) return;
+        if (this.games !== game || g.over || g.current !== i || g.hand !== hand || g.trick.length !== played || this.pending) return;
         this.act(i, L.botMove(g, i));
       }, wait);
     }
@@ -215,11 +219,11 @@
           newlyOut: r.newlyOut.slice(), over: !!r.over, loser: r.over ? r.loser : -1
         };
       }
-      this.emit(out);
       const t = timing(this.speed);
       // A pick-up (cut) shows the 1.5 s stamp on every screen, so wait for it.
       const cutWait = ev.type === 'trick' && ev.result.cut && !ev.result.over ? 1500 - t.spotMs : 0;
       this.schedule(ev.type === 'trick' ? t.throwMs + t.spotMs + t.flyMs + 200 + cutWait : t.throwMs);
+      this.emit(out);
       return true;
     }
 
@@ -232,6 +236,7 @@
       if (msg.t === 'play' && msg.card && typeof msg.card === 'object') this.act(seat, { s: String(msg.card.s), r: Number(msg.card.r) });
       else if (msg.t === 'ask') this.ask(seat, Number(msg.target));
       else if (msg.t === 'answer') this.answer(seat, !!msg.give);
+      else if (msg.t === 'react') this.react(seat, msg.e);
       else if (msg.t === 'mic') this.setMic(seat, msg.state);
     }
 
@@ -240,6 +245,7 @@
       const g = this.g;
       if (!g || this.pending || !L.canTake(g, from, to) || !this.seats[to]) return false;
       this.pending = { from, to };
+      clearTimeout(this.timer); this.deadline = 0;
       const s = this.seats[to];
       clearTimeout(this.askTimer);
       if (this.autoSeat(to)) this.askTimer = setTimeout(() => this.answer(to, true), 900);
@@ -256,17 +262,29 @@
       const p = this.pending, g = this.g;
       if (!p || p.to !== seat || !g) return;
       this.pending = null; clearTimeout(this.askTimer);
-      if (!give || !L.canTake(g, p.from, p.to)) { this.emit({ type: 'decline', from: p.from, to: p.to }); return; }
+      if (!give || !L.canTake(g, p.from, p.to)) { this.schedule(); this.emit({ type: 'decline', from: p.from, to: p.to }); return; }
       const r = L.takeHand(g, p.from, p.to);
       if (g.over && this.match) this.record();
-      this.emit({ type: 'take', from: p.from, to: p.to, count: r.count, over: !!r.over });
       this.schedule(1400);
+      this.emit({ type: 'take', from: p.from, to: p.to, count: r.count, over: !!r.over });
+    }
+
+    // Emoji reactions go straight to everyone; nothing in the game changes.
+    react(seat, e) {
+      e = Number(e);
+      if (!(e >= 0 && e < 6) || !this.seats[seat]) return;
+      const now = Date.now(); this.lastReact = this.lastReact || {};
+      if (now - (this.lastReact[seat] || 0) < 700) return;
+      this.lastReact[seat] = now;
+      const ev = { type: 'react', p: seat, e };
+      this.o.onEvent && this.o.onEvent(ev, null);
+      this.seats.forEach((s, i) => { if (i > 0 && s && s.kind === 'human' && s.connected) this.o.send(s.conn, { t: 'ev', ev, view: null }); });
     }
 
     emit(ev) {
       const t = timing(this.speed);
       this.seats.forEach((s, i) => {
-        const view = buildView(this.g, i, this.seats, { code: this.code, online: !!this.o.online, f: t.f, host: i === 0, match: this.matchView() });
+        const view = buildView(this.g, i, this.seats, { code: this.code, online: !!this.o.online, f: t.f, host: i === 0, match: this.matchView(), autoIn: this.deadline ? Math.max(0, this.deadline - Date.now()) : 0 });
         if (i === 0) this.o.onEvent && this.o.onEvent(ev, view);
         else if (s.kind === 'human' && s.connected) this.o.send(s.conn, { t: 'ev', ev, view });
       });
@@ -287,6 +305,7 @@
     play(card) { this.o.send({ t: 'play', card: { s: card.s, r: card.r } }); }
     ask(target) { this.o.send({ t: 'ask', target }); }
     answer(give) { this.o.send({ t: 'answer', give: !!give }); }
+    react(e) { this.o.send({ t: 'react', e }); }
     mic(state) { this.o.send({ t: 'mic', state }); }
     handle(msg) {
       if (!msg || typeof msg !== 'object') return;

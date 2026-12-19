@@ -392,7 +392,43 @@ $('voiceList').addEventListener('click', e => {
 $('voiceClose').addEventListener('click', () => $('dVoice').close());
 
 /* ---------------- Table: events from the game ---------------- */
-function onEvent(ev, view) { ui.queue.push({ ev, view }); pump(); }
+function onEvent(ev, view) {
+  if (ev && ev.type === 'react') { showReact(ev.p, ev.e); return; }
+  ui.queue.push({ ev, view, t: Date.now() }); pump();
+}
+
+/* ---------------- Reactions and the 10 second auto play ---------------- */
+const REACTS = ['😂', '😮', '👏', '😡', '🔥', '🙏'];
+function sendReact(e) {
+  const now = Date.now();
+  if (now - (ui.lastReact || 0) < 700 || !ui.view) return;
+  ui.lastReact = now;
+  if (ui.mode === 'client') ui.client.react(e); else if (ui.host) ui.host.react(ui.view.me, e);
+}
+// The emoji floats up from the sender's name for a moment, on every screen.
+function showReact(seat, e) {
+  const em = REACTS[e]; if (!em || !ui.view || $('sGame').hidden) return;
+  const host = seat === ui.view.me ? $('me').querySelector('.av') : document.querySelector('.seat[data-seat="' + seat + '"] .av');
+  if (!host) return;
+  const app = $('app'), base = app.getBoundingClientRect(), r = host.getBoundingClientRect();
+  const el = document.createElement('div');
+  el.className = 'react'; el.textContent = em; el.setAttribute('aria-label', shortName(seat) + ' reacted ' + em);
+  el.style.left = (r.left + r.width / 2 - base.left - 22) + 'px'; el.style.top = (r.top - base.top - 6) + 'px';
+  app.appendChild(el);
+  if (el.animate && !reduced()) {
+    el.animate([{ transform: 'translateY(8px) scale(.4)', opacity: 0 }, { transform: 'translateY(-14px) scale(1.15)', opacity: 1, offset: .18 },
+      { transform: 'translateY(-22px) scale(1)', opacity: 1, offset: .8 }, { transform: 'translateY(-34px) scale(.9)', opacity: 0 }], { duration: 1900, easing: 'ease-out', fill: 'forwards' });
+  }
+  setTimeout(() => el.remove(), 1950);
+}
+// The small countdown next to the turn line ("auto in 7s").
+setInterval(() => {
+  const el = document.getElementById('autoT'); if (!el) return;
+  const left = Math.ceil((ui.autoAt - Date.now()) / 1000);
+  if (!ui.autoAt || left > 10 || left < 0) { el.textContent = ''; el.hidden = true; return; }
+  el.hidden = false; el.textContent = 'auto in ' + Math.max(0, left) + 's';
+  el.classList.toggle('soon', left <= 3);
+}, 250);
 
 function resetTable() { ui.shown = []; ui.banner = null; ui.badges = {}; ui.queue = []; ui.animating = false; ui.view = null; $('over').hidden = true; }
 
@@ -403,8 +439,9 @@ const wait = ms => new Promise(r => setTimeout(r, ms));
 async function pump() {
   if (ui.animating || !ui.queue.length) return;
   ui.animating = true;
-  const { ev, view } = ui.queue.shift();
+  const { ev, view, t } = ui.queue.shift();
   const f = view.f || 1;
+  ui.autoAt = view.autoIn ? t + view.autoIn : 0;
   try {
     if (ev.type === 'deal' || ev.type === 'sync' || !ui.view) {
       if (ev.type === 'deal') { ui.shown = []; ui.badges = {}; $('over').hidden = true; show('sGame'); }
@@ -636,10 +673,13 @@ function renderMe() {
       line = v.hand.some(c => c.s === lead) ? '<b>Your turn</b>: play a ' + L.SUIT_SYM[lead] + ' card' : 'No ' + L.SUIT_SYM[lead] + '? Play any card';
     }
   } else line = v.current < 0 ? '' : 'Waiting for <b>' + esc(shortName(v.current)) + '</b>…';
+  if (line && !v.over && !p.out && v.current >= 0 && ui.autoAt) line += ' <span class="auto" id="autoT" hidden></span>';
   const ok = c => legal.some(x => x.s === c.s && x.r === c.r);
   const cards = v.hand.map(c => cardHTML(c, ok(c) ? 'ok' : '', true));
   const rows = cards.length > 13 ? [cards.slice(0, Math.ceil(cards.length / 2)), cards.slice(Math.ceil(cards.length / 2))] : [cards];
-  $('me').innerHTML =
+  const reacts = v.over ? '' : '<div class="reacts" role="group" aria-label="Send a reaction">' +
+    REACTS.map((em, i) => '<button type="button" class="rx" data-rx="' + i + '" aria-label="React ' + em + '">' + em + '</button>').join('') + '</div>';
+  $('me').innerHTML = reacts +
     '<div class="mebar"><span class="av" style="background:' + p.color + ';width:30px;height:30px;font-size:14px">' + initial(p.name) + '</span>' +
     (p.out ? '' : '<span class="cnt"><i></i>' + v.hand.length + '</span>') + '<span class="turnline' + (go ? ' go' : '') + '">' + line + '</span></div>' +
     '<div class="hand' + (go ? ' active' : '') + '" role="group" aria-label="Your cards">' + rows.map(r => '<div class="hrow">' + r.join('') + '</div>').join('') + '</div>';
@@ -673,6 +713,7 @@ function playEl(b) {
 }
 // Tap a lifted card, or drag it up onto the play area.
 let drag = null;
+$('me').addEventListener('click', e => { const r = e.target.closest('.rx'); if (r) sendReact(+r.dataset.rx); });
 $('me').addEventListener('pointerdown', e => {
   const b = e.target.closest('.card.ok'); if (!b || !myTurn() || drag) return;
   drag = { b, id: e.pointerId, x: e.clientX, y: e.clientY, moved: false };
