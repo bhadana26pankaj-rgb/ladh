@@ -363,7 +363,12 @@ function paintVoiceButtons() {
   const live = !!(voice.stream && voice.on);
   setTg($('bVoiceLobby'), live, live ? 'ON' : 'OFF');
   $('voiceLbl').textContent = !voice.stream ? '🎤 Voice chat' : voice.on ? '🎤 Voice chat: mic on' : '🔇 Voice chat: muted';
-  setTg(document.querySelector('[data-dock=mic]'), live, '🎤', !voice.stream ? 'Join voice chat' : voice.on ? 'Mic on, tap to mute' : 'Mic muted, tap to talk');
+  const mb = document.querySelector('[data-dock=mic]');
+  if (mb) {
+    mb.className = 'tb ' + (live ? 'on' : voice.stream ? 'off' : '');
+    mb.innerHTML = '<i>' + (voice.stream && !voice.on ? '🔇' : '🎤') + '</i><span>' + (!voice.stream ? 'Voice' : voice.on ? 'Mic on' : 'Mic off') + '</span>';
+    mb.setAttribute('aria-label', !voice.stream ? 'Join voice chat' : voice.on ? 'Mic on, tap to mute' : 'Mic off, tap to talk');
+  }
 }
 $('bVoiceLobby').addEventListener('click', () => voice.start());
 
@@ -408,7 +413,6 @@ async function pump() {
     } else {
       const from = (ev.p === ui.view.me && (ui.dropRect || document.querySelector('#me [data-card="' + ev.card.s + ev.card.r + '"]'))) || seatEl(ev.p);
       const fromRect = from && (from.getBoundingClientRect ? from.getBoundingClientRect() : from); ui.dropRect = null;
-      badge(ev.p, L.cardLabel(ev.card), 'cardb' + (ev.cut ? ' cutb' : ''), 2500, ev.card);
       ev.cut ? sfx.cut() : sfx.throw();
       if (ev.type === 'play') {
         ui.view = view; ui.shown = view.trick.slice(); ui.sent = false;
@@ -425,13 +429,13 @@ async function pump() {
         renderGame(); flyIn(fromRect, f);
         await wait(400 * f);
         ui.banner = r.cut
-          ? { cut: true, text: 'THULLA!', sub: shortName(r.collector, view) + ' picks up ' + r.cards.length + ' cards' }
+          ? { cut: true, text: 'CUT!', sub: shortName(r.collector, view) + ' picks up ' + r.cards.length + ' cards' }
           : { cut: false, text: 'Clean round', sub: r.cards.length + ' cards thrown away' };
         renderCenter();
         r.cut ? sfx.cut() : sfx.clean();
         await wait(850 * f);
         ui.banner = null; renderCenter();
-        flyOut(r.cut ? seatEl(r.collector) : $('bPile'), 650 * f);
+        flyOut(r.cut ? seatEl(r.collector) : null, 650 * f);
         if (r.cut) { badge(r.collector, '+' + r.cards.length + ' PICKED UP', 'col', 2000); sfx.collect(); }
         await wait(650 * f);
         ui.view = view; ui.shown = []; ui.sent = false;
@@ -489,10 +493,16 @@ function flyIn(from, f) {
   const to = el.getBoundingClientRect();
   const dx = from.left + from.width / 2 - (to.left + to.width / 2), dy = from.top + from.height / 2 - (to.top + to.height / 2);
   el.animate([{ transform: 'translate(' + dx + 'px,' + dy + 'px)' }, { transform: 'none' }],
-    { duration: Math.max(220, 400 * f), easing: 'cubic-bezier(.22,.61,.36,1)' });
+    { duration: Math.max(260, 480 * f), easing: 'cubic-bezier(.25,.8,.25,1)' });
 }
 function flyOut(target, dur) {
-  if (!target || reduced()) return;
+  if (reduced()) return;
+  if (!target) {
+    // Clean round: the cards gently fade away where they lie.
+    document.querySelectorAll('#center .card').forEach(c => c.animate([{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'translateY(-10px) scale(.92)' }],
+      { duration: dur, easing: 'ease-out', fill: 'forwards' }));
+    return;
+  }
   const t = target.getBoundingClientRect();
   document.querySelectorAll('#center .card').forEach(c => {
     const r = c.getBoundingClientRect();
@@ -508,9 +518,10 @@ function shortName(i, v) { v = v || ui.view; if (!v || !v.players[i]) return '';
 function renderGame() {
   const v = ui.view; if (!v) return;
   const m = v.match;
-  $('gChip').textContent = (ui.mode === 'solo' ? 'Practice' : 'Room ' + (v.code || '')) + (m ? ' · Game ' + Math.min(m.played + (v.over ? 0 : 1), m.length) + '/' + m.length : '');
+  $('gChip').textContent = ui.mode === 'solo' ? 'Practice' : 'Room ' + (v.code || '');
+  $('gSub').textContent = m ? 'Game ' + Math.min(m.played + (v.over ? 0 : 1), m.length) + ' of ' + m.length : '';
   if ($('dScore').open) renderScore();
-  $('bPile').textContent = v.discard.length;
+  $('pileN').textContent = v.discard.length;
   repaintSeats(); renderCenter(); renderMe(); renderDock(); renderOver();
 }
 
@@ -549,7 +560,7 @@ function renderCenter() {
     h += '<div class="trick">' + ui.shown.map(t => '<div class="slot' + (t.cut ? ' cutc' : best && t.p === best.p ? ' hi' : '') + '">' + cardHTML(t.card) +
       '<span class="who">' + esc(shortName(t.p)) + (best && t.p === best.p ? ' ★' : '') + '</span></div>').join('') + '</div>';
     const suit = L.SUIT_NAME[lead] + ' ' + L.SUIT_SYM[lead];
-    h += cut ? '<div class="hint small cut">Thulla! ' + esc(shortName(best.p)) + ' has the highest ' + suit + '</div>'
+    h += cut ? '<div class="hint small cut">Cut! ' + esc(shortName(best.p)) + ' has the highest ' + suit + '</div>'
       : '<div class="hint small">' + suit + ' led • ' + esc(shortName(best.p)) + (best.p === v.me ? ' are' : ' is') + ' highest</div>';
   } else if (!v.over) {
     const who = v.current === v.me ? 'You start' : esc(shortName(v.current)) + ' starts';
@@ -657,17 +668,16 @@ $('me').addEventListener('keydown', e => {
 
 function renderDock() {
   const items = ui.mode === 'solo'
-    ? [['score', '🏆', 'Scorecard'], ['new', '↻', 'New match']]
-    : [['score', '🏆', 'Scorecard'], ['voices', '👥', 'Voices']];
-  const sw = ui.mode === 'solo' ? tgHTML(ui.sound, 'data-dock="sound"', '🔊', 'Sound') : tgHTML(false, 'data-dock="mic"', '🎤', 'Join voice chat');
-  $('topBtns').innerHTML = sw + items.map(([k, i, t]) => '<button class="ib" data-dock="' + k + '" aria-label="' + t + '" title="' + t + '">' + i + '</button>').join('');
+    ? [['sound', ui.sound ? '🔊' : '🔇', ui.sound ? 'Sound on' : 'Sound off'], ['score', '🏆', 'Score'], ['new', '↻', 'Restart']]
+    : [['mic', '🎤', 'Voice'], ['score', '🏆', 'Score'], ['voices', '👥', 'Players']];
+  $('topBtns').innerHTML = items.map(([k, i, t]) => '<button class="tb' + (k === 'sound' && !ui.sound ? ' off' : '') + '" data-dock="' + k + '" aria-label="' + t + '"><i>' + i + '</i><span>' + t + '</span></button>').join('');
   paintVoiceButtons();
 }
 $('topBtns').addEventListener('click', e => {
   const b = e.target.closest('[data-dock]'); if (!b) return;
   const k = b.dataset.dock;
   if (k === 'sound') { ui.sound = !ui.sound; store.sound = ui.sound; save(); renderDock(); }
-  else if (k === 'new') { if (ui.host) { resetTable(); ui.host.newMatch(); } }
+  else if (k === 'new') { if (ui.host) { resetTable(); ui.host.newMatch(); toast('New match started'); } }
   else if (k === 'score') { renderScore(); $('dScore').showModal(); }
   else if (k === 'mic') voice.start();
   else if (k === 'voices') { renderVoiceList(); $('dVoice').showModal(); }

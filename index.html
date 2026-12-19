@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#0c3a32">
 <title>Ladh card game</title>
-<meta name="claude:search" content="Ladh, also called Bhabhi, Thulla or Get Away, is a card game for phones where you try to get rid of all your cards. Play against bots, or make a room for 4 to 6 friends with a share code and talk over live voice with mute buttons. It has a plain deep green screen, gold-ringed players along the top, a cream ribbon in the middle, and framed cream cards you tap or drag to play, in a portrait phone layout.">
+<meta name="claude:search" content="Ladh is a card game for phones where you try to get rid of all your cards. Play against bots, or make a room for 4 to 6 friends with a share code and talk over live voice with mute buttons. It has a plain deep green screen, gold-ringed players along the top, a cream ribbon in the middle, and framed cream cards you tap or drag to play, in a portrait phone layout.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Baloo+2:wght@600;700;800&family=Nunito+Sans:wght@600;700;800&family=Bitter:wght@700&display=swap" rel="stylesheet">
 <style>
@@ -62,10 +62,21 @@ label{font-weight:800;font-size:14px;color:var(--muted);display:block;margin:0 0
 .seg button[aria-pressed=true]{background:linear-gradient(#fff,#eceef1);color:#1a9bf0;box-shadow:0 2px 5px #0003,inset 0 1px 0 #fff}
 
 /* Game */
-.top{display:flex;align-items:center;gap:7px;padding:10px 12px 8px}
+.top{display:flex;align-items:flex-start;gap:4px;padding:10px 8px 6px}
 .chip{display:inline-flex;align-items:center;gap:7px;font-size:14px;font-weight:800;background:linear-gradient(#fff,#e8eaed);border:1px solid #c3c8ce;border-radius:999px;padding:6px 13px;color:#4a5058;white-space:nowrap;box-shadow:0 3px 6px #0004,inset 0 1px 0 #fff}
 .chip::before{content:"";width:8px;height:8px;border-radius:50%;background:#1a9bf0;box-shadow:0 0 5px #1a9bf0}
 .ib{width:42px;height:40px;border-radius:11px;border:1px solid #c3c8ce;background:linear-gradient(#ffffff,#e6e8eb);display:grid;place-items:center;font-weight:800;color:#5a6069;font-size:16px;flex:none;padding:0;box-shadow:0 4px 7px #0005,inset 0 1px 0 #fff,inset 0 -2px 0 #d4d8dd}
+.tb{display:flex;flex-direction:column;align-items:center;gap:3px;border:0;background:none;padding:0;width:52px;flex:none;color:var(--text)}
+.tb i{font-style:normal;display:grid;place-items:center;width:44px;height:36px;border-radius:11px;border:1px solid #c3c8ce;background:linear-gradient(#ffffff,#e6e8eb);color:#4a5058;font-size:18px;box-shadow:0 3px 6px #0005,inset 0 1px 0 #fff,inset 0 -2px 0 #d4d8dd;transition:transform .15s,background .2s}
+.tb:active i{transform:translateY(1px)}
+.tb span{font-size:10.5px;font-weight:800;white-space:nowrap;line-height:1}
+.tb.on i{background:linear-gradient(#4db6ff,#1a8fe6);border-color:#1683d6;color:#fff}
+.tb.off i{background:linear-gradient(#fff,#f3d3d1);border-color:#d99}
+.tb#bBack i{font-size:28px;line-height:1;padding-bottom:3px}
+.ttl{flex:1;display:flex;flex-direction:column;align-items:center;min-width:0;text-align:center;padding-top:4px}
+.ttl b{font:800 17px/1.1 "Baloo 2";color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
+.ttl small{font-size:12px;font-weight:800;color:var(--muted)}
+.tbs{display:flex;gap:2px}
 .ib:active{transform:translateY(1px);box-shadow:0 2px 3px #0005,inset 0 2px 4px #0002}
 /* ON/OFF switch */
 .tg{position:relative;width:60px;height:32px;border-radius:16px;border:1px solid #b9bec5;background:linear-gradient(#d6d9de,#eceef1);box-shadow:inset 0 2px 4px #0003;padding:0;flex:none;font:800 11px/1 "Nunito Sans";color:#8a9099}
@@ -75,7 +86,6 @@ label{font-weight:800;font-size:14px;color:var(--muted);display:block;margin:0 0
 .tg.on::after{left:30px}
 .tg.on .lab{right:auto;left:8px}
 .vline{display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:56px;padding:8px 14px;border-radius:14px;background:linear-gradient(#fff,#e8eaed);border:1px solid #c3c8ce;color:#4a5058;font-weight:800;box-shadow:0 4px 8px #0004}
-.top .chip{margin-right:auto}
 .players{display:flex;justify-content:space-evenly;gap:4px;padding:6px 8px 0}
 .seat{position:relative;display:flex;flex-direction:column;align-items:center;gap:1px;flex:1;max-width:84px;border:0;background:none;padding:0;color:var(--text)}
 .seat .av{width:48px;height:48px;font-size:20px}
@@ -118,7 +128,7 @@ label{font-weight:800;font-size:14px;color:var(--muted);display:block;margin:0 0
 .hint.cut{background:linear-gradient(#e8604a,var(--cut));color:#fff;border-color:#ffb3a3}
 .hint.cut::before,.hint.cut::after{background:#a8321f}
 .hint.small{font-size:15px;padding:6px 16px}
-.banner{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);z-index:8;background:linear-gradient(#fffaf0,var(--cream2));border:2px solid var(--gold);border-radius:14px;padding:10px 26px;text-align:center;font:800 32px/1 "Baloo 2";color:#4a2f0a;box-shadow:0 10px 30px #000a;animation:pop2 .3s ease-out;white-space:nowrap}
+.banner{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);z-index:8;background:linear-gradient(#fffaf0,var(--cream2));border:2px solid var(--gold);border-radius:14px;padding:10px 26px;text-align:center;font:800 32px/1 "Baloo 2";color:#4a2f0a;box-shadow:0 10px 30px #000a;animation:pop2 .35s cubic-bezier(.2,.9,.3,1.1);white-space:nowrap}
 .banner.cut{background:linear-gradient(#e8604a,var(--cut));color:#fff;border-color:#ffb3a3}
 .banner small{display:block;font:800 13px/1.3 "Nunito Sans";margin-top:4px}
 @keyframes pop2{from{transform:translate(-50%,-50%) scale(.6);opacity:0}}
@@ -141,7 +151,7 @@ label{font-weight:800;font-size:14px;color:var(--muted);display:block;margin:0 0
 .hand{display:flex;flex-direction:column;align-items:center;gap:0;padding:22px 0 10px;min-height:128px}
 .hrow{display:flex;justify-content:center}
 .hrow + .hrow{margin-top:-52px}
-.hand .card{--w:62px;transition:transform .2s ease,filter .2s;touch-action:none;user-select:none;-webkit-user-select:none}
+.hand .card{--w:62px;transition:transform .25s cubic-bezier(.25,.8,.25,1),filter .25s;touch-action:none;user-select:none;-webkit-user-select:none}
 .hand .card.ok{transform:translateY(-14px);box-shadow:0 6px 12px #0007;cursor:pointer}
 .hand.active .card:not(.ok){filter:brightness(.72) saturate(.6)}
 .hand .card.drag{transition:none;z-index:50;box-shadow:0 16px 30px #000a;cursor:grabbing}
@@ -200,7 +210,7 @@ table.score td.lc span.has{background:#ffffffee;color:var(--cut)}
     <div class="hero">
       <div class="fan" aria-hidden="true" id="fan"></div>
       <h1>Ladh</h1>
-      <p>The Bhabhi / Thulla card game</p>
+      <p>Get rid of your cards. Don’t be the Ladh.</p>
     </div>
     <div><label for="name">Your name</label><input type="text" id="name" maxlength="16" autocomplete="nickname" placeholder="Type your name"></div>
     <button class="btn main" id="bCreate">Create a room</button>
@@ -228,7 +238,7 @@ table.score td.lc span.has{background:#ffffffee;color:var(--cut)}
 
   <!-- Game -->
   <section class="screen" id="sGame" hidden>
-    <div class="top"><button class="ib" id="bBack" aria-label="Back" title="Back" style="font-size:24px;line-height:1">‹</button><span class="chip" id="gChip">Practice</span><button class="ib" id="bPile" style="font-family:Bitter,serif" aria-label="Thrown away cards" title="Thrown away cards">0</button><span id="topBtns" style="display:contents"></span></div>
+    <div class="top"><button class="tb" id="bBack"><i>‹</i><span>Back</span></button><div class="ttl"><b id="gChip">Practice</b><small id="gSub"></small></div><span id="topBtns" class="tbs"></span></div>
     <div class="players" id="seatsEl"></div>
     <div class="play" id="center" aria-live="polite"></div>
     <div class="me" id="me"></div>
@@ -244,7 +254,7 @@ table.score td.lc span.has{background:#ffffffee;color:var(--cut)}
     <li><b class="n">1</b><span><b>Get rid of all your cards.</b> The last player still holding cards is the <b>Ladh</b> and loses.</span></li>
     <li><b class="n">2</b><span>Whoever has the <b>A♠</b> starts. Then everyone plays a card of the <b>same suit</b> as the first card.</span></li>
     <li><b class="n">3</b><span>If everyone follows suit, the cards are thrown away. The <b>highest card</b> starts the next round.</span></li>
-    <li><b class="n">4</b><span>No card of that suit? Play <b>any card</b>. That's a <b>Thulla</b>: the round stops, and whoever played the highest card of the suit <b>picks up all the cards</b>.</span></li>
+    <li><b class="n">4</b><span>No card of that suit? Play <b>any card</b>. That's a <b>cut</b>: the round stops, and whoever played the highest card of the suit <b>picks up all the cards</b>.</span></li>
   </ol>
   <p class="note">The cards you can play are lifted and outlined in gold. Just tap one.</p>
   <button class="btn main" id="howClose" style="margin-top:12px">Got it</button>
@@ -284,6 +294,7 @@ table.score td.lc span.has{background:#ffffffee;color:var(--cut)}
   <p id="scoreSub" style="margin:0 0 8px;color:var(--muted);font-weight:700"></p>
   <div class="scorewrap"><table class="score" id="scoreTable"></table></div>
   <div class="ladhlog" id="ladhLog"></div>
+  <button class="btn small" id="bPile" style="margin-top:12px">Thrown-away cards: <b id="pileN">0</b></button>
   <p class="note" style="margin-top:12px">Each game, the first player out gets the most points and the Ladh gets 0. Most points after the last game wins.</p>
 </dialog>
 

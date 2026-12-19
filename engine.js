@@ -1,4 +1,4 @@
-/* Ladh (Bhabhi / Thulla) game engine.
+/* Ladh game engine.
    Pure logic, no DOM. Works in the browser (window.Ladh) and in Node (require). */
 (function (root) {
   'use strict';
@@ -152,7 +152,7 @@
     } else {
       g.trick.push({ p: seat, card: pick, cut: true });
       g.cut = true;
-      say(g, 'cut', name + ' cuts with ' + cardLabel(pick) + '. Thulla!');
+      say(g, 'cut', name + ' cuts with ' + cardLabel(pick) + '. Cut!');
       if (g.rules.immediateCut) return { type: 'trick', result: resolve(g) };
     }
 

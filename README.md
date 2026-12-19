@@ -1,10 +1,10 @@
-# Ladh (Bhabhi / Thulla) web game
+# Ladh web game
 
 A phone-first card game: practise against bots, or create a room for 4 to 6 friends with live voice chat.
 
 ## Files
 - `index.html` – screens and styles (beige/brown portrait design)
-- `engine.js` – rules engine (A♠ opening, follow suit or Thulla cut, clean round vs pick-up, safe/out, the Ladh)
+- `engine.js` – rules engine (A♠ opening, follow suit or cut, clean round vs pick-up, safe/out, the Ladh)
 - `room.js` – table controller: the host runs the real game; friends only see their own cards
 - `app.js` – drawing, sounds, rooms and voice
 - `vendor/peerjs.min.js` – PeerJS 1.5.5 (MIT) for direct player-to-player connections
