@@ -77,6 +77,23 @@ label{font-weight:800;font-size:14px;color:var(--muted);display:block;margin:0 0
 .ttl b{font:800 17px/1.1 "Baloo 2";color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
 .ttl small{font-size:12px;font-weight:800;color:var(--muted)}
 .tbs{display:flex;gap:2px}
+/* iOS-style top bar: translucent circle on the left, translucent pill on the right, thin line icons */
+.top{position:relative;align-items:center!important;padding:10px 12px 8px!important}
+.circ,.pill{background:#ffffff14;border:1px solid #c8f0dc33;box-shadow:inset 0 1px 0 #ffffff14,0 2px 8px #0003;-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px)}
+.circ{width:50px;height:50px;border-radius:50%;display:grid;place-items:center;padding:0;flex:none}
+.pill{display:flex;align-items:center;height:50px;border-radius:25px;padding:0 4px;flex:none}
+.pill button{width:48px;height:46px;border:0;background:none;display:grid;place-items:center;padding:0;border-radius:23px}
+.pill button:active,.circ:active{background:#ffffff1f}
+.top svg{width:24px;height:24px;fill:none;stroke:#d6f5e3;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.top svg .dot{fill:#d6f5e3;stroke:none}
+.pill button.live svg{stroke:#7fd6ff}
+.pill button.muted svg .x{stroke:#ff9d93}
+.ttl{padding-top:0!important}
+.menu{position:absolute;right:12px;top:66px;z-index:45;min-width:210px;padding:6px;border-radius:18px;background:#1f4d43f2;border:1px solid #c8f0dc33;box-shadow:0 12px 30px #0008;-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px);animation:menuIn .18s ease-out}
+.menu button{display:flex;align-items:center;gap:12px;width:100%;min-height:46px;padding:0 14px;border:0;background:none;border-radius:12px;color:var(--text);font-weight:800;font-size:15px;text-align:left}
+.menu button:active{background:#ffffff1a}
+.menu svg{width:20px;height:20px}
+@keyframes menuIn{from{opacity:0;transform:translateY(-6px)}}
 .ib:active{transform:translateY(1px);box-shadow:0 2px 3px #0005,inset 0 2px 4px #0002}
 /* ON/OFF switch */
 .tg{position:relative;width:60px;height:32px;border-radius:16px;border:1px solid #b9bec5;background:linear-gradient(#d6d9de,#eceef1);box-shadow:inset 0 2px 4px #0003;padding:0;flex:none;font:800 11px/1 "Nunito Sans";color:#8a9099}
@@ -238,7 +255,8 @@ table.score td.lc span.has{background:#ffffffee;color:var(--cut)}
 
   <!-- Game -->
   <section class="screen" id="sGame" hidden>
-    <div class="top"><button class="tb" id="bBack"><i>‹</i><span>Back</span></button><div class="ttl"><b id="gChip">Practice</b><small id="gSub"></small></div><span id="topBtns" class="tbs"></span></div>
+    <div class="top"><button class="circ" id="bBack" aria-label="Back"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button><div class="ttl"><b id="gChip">Practice</b><small id="gSub"></small></div><div class="pill" id="topBtns"></div>
+      <div class="menu" id="menu" hidden></div></div>
     <div class="players" id="seatsEl"></div>
     <div class="play" id="center" aria-live="polite"></div>
     <div class="me" id="me"></div>

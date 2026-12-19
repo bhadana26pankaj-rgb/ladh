@@ -365,9 +365,9 @@ function paintVoiceButtons() {
   $('voiceLbl').textContent = !voice.stream ? '🎤 Voice chat' : voice.on ? '🎤 Voice chat: mic on' : '🔇 Voice chat: muted';
   const mb = document.querySelector('[data-dock=mic]');
   if (mb) {
-    mb.className = 'tb ' + (live ? 'on' : voice.stream ? 'off' : '');
-    mb.innerHTML = '<i>' + (voice.stream && !voice.on ? '🔇' : '🎤') + '</i><span>' + (!voice.stream ? 'Voice' : voice.on ? 'Mic on' : 'Mic off') + '</span>';
-    mb.setAttribute('aria-label', !voice.stream ? 'Join voice chat' : voice.on ? 'Mic on, tap to mute' : 'Mic off, tap to talk');
+    mb.className = live ? 'live' : voice.stream ? 'muted' : 'muted';
+    mb.innerHTML = svg('mic', live ? '' : ICON.slash);
+    mb.setAttribute('aria-label', !voice.stream ? 'Voice chat off, tap to join' : voice.on ? 'Mic on, tap to mute' : 'Mic off, tap to talk');
   }
 }
 $('bVoiceLobby').addEventListener('click', () => voice.start());
@@ -666,21 +666,62 @@ $('me').addEventListener('keydown', e => {
   list[i].focus(); e.preventDefault();
 });
 
+// Thin line icons for the top bar.
+const ICON = {
+  mic: '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/>',
+  sound: '<path d="M4 10v4h4l5 4V6l-5 4z"/><path d="M16.5 9.5a3.5 3.5 0 0 1 0 5M19 7a7 7 0 0 1 0 10"/>',
+  score: '<path d="M8 4h8v5a4 4 0 0 1-8 0z"/><path d="M8 6H5.5a2.5 2.5 0 0 0 2.6 3.6M16 6h2.5a2.5 2.5 0 0 1-2.6 3.6M12 13v4M8.5 20h7M10 17h4v3h-4z"/>',
+  more: '<circle class="dot" cx="5" cy="12" r="1.9"/><circle class="dot" cx="12" cy="12" r="1.9"/><circle class="dot" cx="19" cy="12" r="1.9"/>',
+  players: '<circle cx="9" cy="8" r="3.2"/><path d="M3.5 19a5.5 5.5 0 0 1 11 0"/><circle cx="17" cy="9" r="2.6"/><path d="M15.5 14.2A4.5 4.5 0 0 1 21 18.5"/>',
+  restart: '<path d="M4 12a8 8 0 1 0 2.4-5.7"/><path d="M4 4v4.5h4.5"/>',
+  rules: '<circle cx="12" cy="12" r="9"/><path d="M9.6 9.3a2.5 2.5 0 1 1 3.4 2.4c-.7.3-1 .8-1 1.5v.6"/><circle class="dot" cx="12" cy="17" r="1.1"/>',
+  copy: '<rect x="8" y="8" width="12" height="12" rx="2.5"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/>',
+  slash: '<path class="x" d="M4 4l16 16"/>'
+};
+const svg = (name, extra) => '<svg viewBox="0 0 24 24" aria-hidden="true">' + ICON[name] + (extra || '') + '</svg>';
+
 function renderDock() {
-  const items = ui.mode === 'solo'
-    ? [['sound', ui.sound ? '🔊' : '🔇', ui.sound ? 'Sound on' : 'Sound off'], ['score', '🏆', 'Score'], ['new', '↻', 'Restart']]
-    : [['mic', '🎤', 'Voice'], ['score', '🏆', 'Score'], ['voices', '👥', 'Players']];
-  $('topBtns').innerHTML = items.map(([k, i, t]) => '<button class="tb' + (k === 'sound' && !ui.sound ? ' off' : '') + '" data-dock="' + k + '" aria-label="' + t + '"><i>' + i + '</i><span>' + t + '</span></button>').join('');
+  const solo = ui.mode === 'solo';
+  const first = solo
+    ? '<button data-dock="sound" class="' + (ui.sound ? '' : 'muted') + '" aria-label="' + (ui.sound ? 'Sound on, tap to mute' : 'Sound off, tap to turn on') + '">' + svg('sound', ui.sound ? '' : ICON.slash) + '</button>'
+    : '<button data-dock="mic" aria-label="Voice chat"></button>';
+  $('topBtns').innerHTML = first +
+    '<button data-dock="score" aria-label="Scorecard">' + svg('score') + '</button>' +
+    '<button data-dock="more" aria-label="More options" aria-haspopup="true">' + svg('more') + '</button>';
   paintVoiceButtons();
 }
+function openMenu() {
+  const solo = ui.mode === 'solo';
+  const items = [];
+  if (!solo) items.push(['players', 'players', 'Players and voices']);
+  if (!solo) items.push(['sound', 'sound', ui.sound ? 'Turn sound off' : 'Turn sound on']);
+  if (ui.mode !== 'client') items.push(['new', 'restart', 'Restart match']);
+  items.push(['rules', 'rules', 'How to play']);
+  if (!solo && ui.view && ui.view.code) items.push(['copy', 'copy', 'Copy room code']);
+  $('menu').innerHTML = items.map(([k, ic, t]) => '<button data-menu="' + k + '">' + svg(ic) + t + '</button>').join('');
+  $('menu').hidden = false;
+}
+function closeMenu() { $('menu').hidden = true; }
+document.addEventListener('click', e => { if (!$('menu').hidden && !e.target.closest('#menu') && !e.target.closest('[data-dock=more]')) closeMenu(); });
+$('menu').addEventListener('click', async e => {
+  const b = e.target.closest('[data-menu]'); if (!b) return;
+  const k = b.dataset.menu; closeMenu();
+  if (k === 'players') { renderVoiceList(); $('dVoice').showModal(); }
+  else if (k === 'sound') { ui.sound = !ui.sound; store.sound = ui.sound; save(); toast(ui.sound ? 'Sound on' : 'Sound off'); }
+  else if (k === 'new') { if (ui.host) { resetTable(); ui.host.newMatch(); toast('New match started'); } }
+  else if (k === 'rules') $('dHow').showModal();
+  else if (k === 'copy') {
+    const link = location.origin + location.pathname + '#room-' + ui.view.code;
+    try { await navigator.clipboard.writeText(link); toast('Invite link copied'); } catch (err) { toast('Room code: ' + ui.view.code); }
+  }
+});
 $('topBtns').addEventListener('click', e => {
   const b = e.target.closest('[data-dock]'); if (!b) return;
   const k = b.dataset.dock;
   if (k === 'sound') { ui.sound = !ui.sound; store.sound = ui.sound; save(); renderDock(); }
-  else if (k === 'new') { if (ui.host) { resetTable(); ui.host.newMatch(); toast('New match started'); } }
-  else if (k === 'score') { renderScore(); $('dScore').showModal(); }
   else if (k === 'mic') voice.start();
-  else if (k === 'voices') { renderVoiceList(); $('dVoice').showModal(); }
+  else if (k === 'score') { closeMenu(); renderScore(); $('dScore').showModal(); }
+  else if (k === 'more') { $('menu').hidden ? openMenu() : closeMenu(); }
 });
 
 function renderOver() {
