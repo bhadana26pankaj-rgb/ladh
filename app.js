@@ -58,13 +58,30 @@ function cardHTML(c, cls, asButton) {
   const r = L.rankLabel(c.r), s = L.SUIT_SYM[c.s], face = c.r > 10;
   const name = r + ' of ' + L.SUIT_NAME[c.s];
   const inner = '<b>' + r + '<small>' + s + '</small></b><span>' + (face ? '<em>' + r + '</em>' : s) + '</span>';
-  const k = 'card' + (RED[c.s] ? ' r' : '') + (face ? ' face' : '') + (cls ? ' ' + cls : '');
+  const k = 'card' + (RED[c.s] ? ' r' : '') + (face ? ' face' : '') + (c.r === 14 ? ' ace' : '') + (cls ? ' ' + cls : '');
   return asButton
     ? '<button class="' + k + '" data-card="' + c.s + c.r + '" aria-label="' + name + '">' + inner + '</button>'
     : '<div class="' + k + '" role="img" aria-label="' + name + '">' + inner + '</div>';
 }
 $('fan').innerHTML = [{ s: 'S', r: 14 }, { s: 'H', r: 13 }, { s: 'D', r: 12 }].map((c, i) =>
   cardHTML(c).replace('class="card', 'style="transform:rotate(' + (i * 16 - 16) + 'deg)" class="card')).join('');
+
+/* Gold mandala drawn behind the middle of the table. */
+const MANDALA = (() => {
+  const ring = (n, r1, r2, w) => {
+    let d = '';
+    for (let i = 0; i < n; i++) {
+      const a = i * 360 / n;
+      d += '<path transform="rotate(' + a + ' 100 100)" d="M100 ' + (100 - r1) + ' C ' + (100 - w) + ' ' + (100 - (r1 + r2) / 2) + ', ' + (100 - w * .6) + ' ' + (100 - r2) + ', 100 ' + (100 - r2 - 2) +
+        ' C ' + (100 + w * .6) + ' ' + (100 - r2) + ', ' + (100 + w) + ' ' + (100 - (r1 + r2) / 2) + ', 100 ' + (100 - r1) + ' Z"/>';
+    }
+    return d;
+  };
+  return '<svg viewBox="0 0 200 200" aria-hidden="true"><g fill="none" stroke="#e2b85c" stroke-width="1.1" stroke-linejoin="round">' +
+    '<circle cx="100" cy="100" r="22"/><circle cx="100" cy="100" r="30" stroke-dasharray="2 3"/>' +
+    ring(12, 30, 62, 13) + ring(12, 50, 82, 10).replace(/rotate\((\d+(?:\.\d+)?)/g, (m, a) => 'rotate(' + (+a + 15)) +
+    ring(24, 80, 96, 5) + '<circle cx="100" cy="100" r="64" stroke-opacity=".6"/><circle cx="100" cy="100" r="98" stroke-opacity=".35"/></g></svg>';
+})();
 
 /* ---------------- Screens ---------------- */
 function show(id) { ['sHome', 'sLobby', 'sGame'].forEach(s => { $(s).hidden = s !== id; }); }
@@ -503,7 +520,7 @@ $('seatsEl').addEventListener('click', e => {
 
 function renderCenter() {
   const v = ui.view; if (!v) return;
-  let h = '';
+  let h = '<div class="mandala">' + MANDALA + '</div>';
   if (ui.shown.length) {
     const lead = ui.shown[0].card.s;
     let best = null; ui.shown.forEach(t => { if (t.card.s === lead && (!best || t.card.r > best.card.r)) best = t; });
@@ -511,8 +528,8 @@ function renderCenter() {
     h += '<div class="trick">' + ui.shown.map(t => '<div class="slot' + (t.cut ? ' cutc' : best && t.p === best.p ? ' hi' : '') + '">' + cardHTML(t.card) +
       '<span class="who">' + esc(shortName(t.p)) + (best && t.p === best.p ? ' ★' : '') + '</span></div>').join('') + '</div>';
     const suit = L.SUIT_NAME[lead] + ' ' + L.SUIT_SYM[lead];
-    h += cut ? '<div class="hint cut">Thulla! ' + esc(shortName(best.p)) + ' has the highest ' + suit + '</div>'
-      : '<div class="hint">' + suit + ' led • ' + esc(shortName(best.p)) + (best.p === v.me ? ' are' : ' is') + ' highest</div>';
+    h += cut ? '<div class="hint small cut">Thulla! ' + esc(shortName(best.p)) + ' has the highest ' + suit + '</div>'
+      : '<div class="hint small">' + suit + ' led • ' + esc(shortName(best.p)) + (best.p === v.me ? ' are' : ' is') + ' highest</div>';
   } else if (!v.over) {
     const who = v.current === v.me ? 'You start' : esc(shortName(v.current)) + ' starts';
     h += '<div class="hint">' + (v.first ? who + ' with A♠' : who + ' round ' + v.handNo) + '</div>';
