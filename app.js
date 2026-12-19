@@ -505,14 +505,14 @@ async function pump() {
           sfx.cut();
           await wait(500 * f);
         } else {
-          ui.banner = { cut: false, text: 'Clean round', sub: r.cards.length + ' cards thrown away' };
-          renderCenter(); sfx.clean();
-          await wait(850 * f);
-          ui.banner = null; renderCenter();
+          // Clean round: no message and no movement, the cards just go onto the pile.
+          await wait(450 * f);
         }
-        flyOut(r.cut ? seatEl(r.collector) : $('dpile'), 360 * f);
-        if (r.cut) { badge(r.collector, '+' + r.cards.length, 'plus', 1800); sfx.collect(); }
-        await wait(420 * f);
+        if (r.cut) {
+          flyOut(seatEl(r.collector), 360 * f);
+          badge(r.collector, '+' + r.cards.length, 'plus', 1800); sfx.collect();
+          await wait(420 * f);
+        }
         ui.view = view; ui.shown = []; ui.sent = false;
         r.newlyOut.forEach(i => badge(i, 'SAFE!', 'safe', 2500));
         if (r.newlyOut.length) sfx.out();

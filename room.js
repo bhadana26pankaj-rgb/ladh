@@ -222,7 +222,8 @@
       const t = timing(this.speed);
       // A pick-up (cut) shows the 1.5 s stamp on every screen, so wait for it.
       const cutWait = ev.type === 'trick' && ev.result.cut && !ev.result.over ? 1500 - t.spotMs : 0;
-      this.schedule(ev.type === 'trick' ? t.throwMs + t.spotMs + t.flyMs + 200 + cutWait : t.throwMs);
+      const clean = ev.type === 'trick' && !ev.result.cut;
+      this.schedule(ev.type !== 'trick' ? t.throwMs : clean ? t.throwMs + 450 * t.f + 200 : t.throwMs + t.spotMs + t.flyMs + 200 + cutWait);
       this.emit(out);
       return true;
     }
