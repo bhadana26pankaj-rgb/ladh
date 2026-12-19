@@ -221,6 +221,32 @@
     return result;
   }
 
+  /* A player whose turn it is to lead may take another player's whole hand
+     (the other player chose to give it). The giver has no cards left, so they are out. */
+  function canTake(g, from, to) {
+    return !g.over && g.current === from && g.trick.length === 0 && to !== from &&
+      g.players[to] && !g.players[to].out && g.players[to].hand.length > 0 && g.askedHand !== g.hand;
+  }
+  function takeHand(g, from, to) {
+    if (!canTake(g, from, to)) throw new Error('Can\u2019t take that hand now');
+    const a = g.players[from], b = g.players[to];
+    const count = b.hand.length;
+    a.hand.push(...b.hand); b.hand = [];
+    sortHand(a.hand);
+    g.askedHand = g.hand;
+    say(g, 'collect', a.name + ' took ' + b.name + '\u2019s ' + count + ' cards.');
+    b.out = true; g.finished.push(to); b.place = g.finished.length;
+    say(g, 'out', b.name + ' has no cards left and is safe (#' + b.place + ').');
+    const result = { from, to, count, newlyOut: [to] };
+    const left = active(g);
+    if (left.length <= 1) {
+      g.over = true; g.loser = left.length ? left[0] : -1; g.current = -1;
+      say(g, 'over', g.players[g.loser].name + ' is left holding cards and is the Ladh!');
+      result.over = true; result.loser = g.loser;
+    } else startTrick(g, from);
+    return result;
+  }
+
   /* Bot choice, same strategy as the original engine:
      - Leading hand #2+: shortest non-Spades suit, lowest card (else lowest valid card).
      - Following suit: lowest card of the required suit, to avoid winning or collecting.
@@ -243,7 +269,7 @@
 
   const Ladh = {
     SUITS, SUIT_NAME, SUIT_SYM, rankLabel, cardLabel, cardId, sameCard,
-    newGame, legalMoves, play, botMove, highest, active, rng
+    newGame, legalMoves, play, botMove, highest, active, rng, canTake, takeHand
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = Ladh;
   else root.Ladh = Ladh;

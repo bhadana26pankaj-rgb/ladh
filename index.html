@@ -7,7 +7,7 @@
 <title>Ladh card game</title>
 <meta name="claude:search" content="Ladh is a card game for phones where you try to get rid of all your cards. Play against bots, or make a room for 4 to 6 friends with a share code and talk over live voice with mute buttons. It has a plain deep green screen, gold-ringed players along the top, a cream ribbon in the middle, and framed cream cards you tap or drag to play, in a portrait phone layout.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=Baloo+2:wght@600;700;800&family=Nunito+Sans:wght@600;700;800&family=Bitter:wght@700&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Baloo+2:wght@600;700;800&family=Nunito+Sans:wght@400;600;700;800&family=Bitter:wght@700&display=swap" rel="stylesheet">
 <style>
 :root{color-scheme:dark;--deep:#0c3a32;--teal:#17604f;--teal2:#1f7663;--gold:#d9a640;--gold2:#f2d07a;--goldd:#9c6c22;--cream:#fbf3df;--cream2:#efdcae;--ink:#2b1d0e;--text:#f6ecd2;--muted:#b7cfc2;--red:#c42a2f;--ok:#79e0a6;--cut:#d2452e;--line:#d9a64066}
 :root[data-theme=dark],:root[data-theme=light]{color-scheme:dark}
@@ -119,6 +119,14 @@ label{font-weight:800;font-size:14px;color:var(--muted);display:block;margin:0 0
 .badge{position:absolute;left:50%;bottom:-22px;transform:translateX(-50%);white-space:nowrap;font:800 11px/1 "Nunito Sans";padding:5px 8px;border-radius:999px;background:var(--cream);color:var(--ink);border:1.5px solid var(--gold);box-shadow:0 3px 8px #0006;animation:pop .25s ease-out;z-index:6}
 .badge.cut{background:var(--cut);color:#fff;border-color:#ffb3a3}
 .badge.col{background:linear-gradient(#f7dc8c,var(--gold));color:#3a2606}
+.badge.plus{bottom:auto;top:-6px;left:auto;right:-14px;transform:none;padding:2px 9px;border-radius:12px;background:#fff;color:#c8202f;border:2px solid #c8202f;font:800 24px/1.1 "Baloo 2";animation:plusPop 1.8s ease-out forwards}
+@keyframes plusPop{0%{transform:scale(.4);opacity:0}12%{transform:scale(1.1);opacity:1}20%{transform:scale(1)}75%{opacity:1}100%{opacity:0;transform:translateY(-8px)}}
+.backs3{position:relative;display:block;width:24px;height:22px;margin-top:2px}
+.backs3 i{position:absolute;top:2px;width:14px;height:19px;border-radius:2px;border:1.5px solid #fff;background:repeating-linear-gradient(45deg,#8e2a22 0 2px,#b3433a 2px 4px);box-shadow:0 1px 2px #0006}
+.backs3 i:nth-child(1){left:0;transform:rotate(-10deg)}.backs3 i:nth-child(2){left:5px}.backs3 i:nth-child(3){left:10px;transform:rotate(10deg)}
+.askchip{margin-top:2px;font-size:11.5px;font-weight:800;padding:2px 10px;border-radius:999px;background:#ffffff1f;border:1px solid #c8f0dc55;color:var(--text)}
+.seat.askable .av{box-shadow:0 0 0 2px #c8f0dc88,0 3px 8px #0007}
+.flyback{position:absolute;z-index:55;width:30px;height:42px;border-radius:4px;border:2px solid #fff;background:repeating-linear-gradient(45deg,#8e2a22 0 3px,#b3433a 3px 6px);box-shadow:0 3px 8px #0008;pointer-events:none}
 .badge.safe{background:#2f9a5e;color:#fff;border-color:var(--ok)}
 @keyframes pop{from{transform:translateX(-50%) scale(.5);opacity:0}}
 /* played card shown as a small card next to the player */
@@ -138,13 +146,14 @@ label{font-weight:800;font-size:14px;color:var(--muted);display:block;margin:0 0
 .slot.cutc .card{box-shadow:0 0 0 3px var(--cut),0 4px 10px #0007}
 .slot .who{font-size:11.5px;font-weight:800;color:var(--text);max-width:60px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-shadow:0 1px 3px #0008}
 /* cream ribbon */
-.hint{font:800 clamp(17px,4.6vw,21px)/1.15 "Baloo 2";color:#4a2f0a;text-align:center;max-width:86%;padding:9px 22px;background:linear-gradient(#fffaf0,var(--cream2));border:1.5px solid #e8c983;box-shadow:0 6px 16px #0006}
+.hint{font:400 clamp(16px,4.4vw,19px)/1.25 "Nunito Sans";color:#4a2f0a;text-align:center;max-width:86%;padding:9px 22px;background:linear-gradient(#fffaf0,var(--cream2));border:1.5px solid #e8c983;box-shadow:0 6px 16px #0006}
 .hint::before,.hint::after{content:"";position:absolute;top:10px;bottom:-8px;width:22px;background:linear-gradient(#efdcae,#d8bf86);z-index:-1}
 .hint::before{left:-14px;clip-path:polygon(0 0,100% 0,100% 100%,0 100%,38% 50%)}
 .hint::after{right:-14px;clip-path:polygon(0 0,100% 0,62% 50%,100% 100%,0 100%)}
 .hint.cut{background:linear-gradient(#e8604a,var(--cut));color:#fff;border-color:#ffb3a3}
 .hint.cut::before,.hint.cut::after{background:#a8321f}
 .hint.small{font-size:15px;padding:6px 16px}
+.hint b,.turnline b{font-weight:800}
 .banner{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);z-index:8;background:linear-gradient(#fffaf0,var(--cream2));border:2px solid var(--gold);border-radius:14px;padding:10px 26px;text-align:center;font:800 32px/1 "Baloo 2";color:#4a2f0a;box-shadow:0 10px 30px #000a;animation:pop2 .35s cubic-bezier(.2,.9,.3,1.1);white-space:nowrap}
 .banner.cut{background:linear-gradient(#e8604a,var(--cut));color:#fff;border-color:#ffb3a3}
 .banner small{display:block;font:800 13px/1.3 "Nunito Sans";margin-top:4px}
@@ -163,7 +172,7 @@ label{font-weight:800;font-size:14px;color:var(--muted);display:block;margin:0 0
 
 .me{position:relative;padding:4px 10px 4px}
 .mebar{display:flex;align-items:center;gap:8px;padding:0 4px}
-.turnline{margin-left:auto;font-weight:800;font-size:15px;color:var(--muted);text-align:right}
+.turnline{margin-left:auto;font-weight:400;font-size:15px;color:var(--muted);text-align:right}
 .turnline.go{color:var(--ok)}
 .hand{display:flex;flex-direction:column;align-items:center;gap:0;padding:22px 0 10px;min-height:128px}
 .hrow{display:flex;justify-content:center}
@@ -209,6 +218,10 @@ table.score td.lc span.has{background:#ffffffee;color:var(--cut)}
 .stamp::after{content:"";position:absolute;inset:0;pointer-events:none;background:radial-gradient(circle at 30% 40%,#fbf3df 0 1.2px,#0000 1.6px) 0 0/11px 13px,radial-gradient(circle at 70% 20%,#fbf3dfcc 0 1px,#0000 1.4px) 3px 5px/7px 9px;opacity:.9}
 .stamp b{font:800 clamp(84px,26vw,120px)/0.9 "Baloo 2",Impact,sans-serif;letter-spacing:6px}
 .stamp small{font:800 clamp(15px,4.4vw,20px)/1.2 "Nunito Sans";letter-spacing:2px;text-transform:uppercase;border-top:3px solid #d0222b;padding-top:5px;margin-top:4px}
+.stamp em{font:800 clamp(16px,4.6vw,21px)/1.2 "Baloo 2";font-style:normal;margin-top:4px;color:#7a1016}
+.stamp.quick{animation:stampQuick 1.5s cubic-bezier(.2,.9,.3,1) forwards}
+.stamp.quick b{font-size:clamp(70px,21vw,100px)}
+@keyframes stampQuick{0%{transform:translate(-50%,-50%) rotate(-22deg) scale(2.4);opacity:0}12%{transform:translate(-50%,-50%) rotate(-12deg) scale(.95);opacity:1}17%{transform:translate(-50%,-50%) rotate(-12deg) scale(1)}75%{transform:translate(-50%,-50%) rotate(-12deg) scale(1);opacity:1}100%{transform:translate(-50%,-50%) rotate(-12deg) scale(1);opacity:0}}
 @keyframes stampIn{0%{transform:translate(-50%,-50%) rotate(-22deg) scale(2.6);opacity:0}9%{transform:translate(-50%,-50%) rotate(-12deg) scale(.94);opacity:1}12%{transform:translate(calc(-50% + 4px),calc(-50% - 3px)) rotate(-11deg) scale(1.02)}15%{transform:translate(calc(-50% - 3px),-50%) rotate(-12deg) scale(1)}80%{transform:translate(-50%,-50%) rotate(-12deg) scale(1);opacity:1}100%{transform:translate(-50%,-50%) rotate(-12deg) scale(1);opacity:0}}
 /* face-down pile of thrown-away cards at the right edge */
 .dpile{position:absolute;right:10px;top:46%;z-index:3;width:42px;height:58px;border:1.5px dashed #c8f0dc55;border-radius:7px;background:none;padding:0}
@@ -326,6 +339,20 @@ table.score td.lc span.has{background:#ffffffee;color:var(--cut)}
   <p id="leaveTxt" style="margin:0 0 14px"></p>
   <button class="btn main" id="leaveStay">Stay</button>
   <button class="btn" id="leaveGo" style="margin-top:10px">Leave</button>
+</dialog>
+
+<dialog id="dAskConfirm" aria-labelledby="askQ">
+  <h2 id="askQ">Ask for their cards?</h2>
+  <p id="askInfo" style="margin:0 0 14px"></p>
+  <button class="btn main" id="askYes">Ask</button>
+  <button class="btn" id="askNo" style="margin-top:10px">Cancel</button>
+</dialog>
+
+<dialog id="dGive" aria-labelledby="giveQ">
+  <h2 id="giveQ">Someone is asking for your cards</h2>
+  <p id="giveInfo" style="margin:0 0 14px"></p>
+  <button class="btn main" id="giveYes">Give my whole hand</button>
+  <button class="btn" id="giveNo" style="margin-top:10px">Say no</button>
 </dialog>
 
 <dialog id="dPile" aria-labelledby="pileT">

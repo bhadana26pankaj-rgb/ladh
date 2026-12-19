@@ -106,7 +106,7 @@ function startSolo() {
   ui.mode = 'solo';
   ui.host = new R.Host({
     name: myName(), cap: ui.solo.n, speed: ui.solo.speed, matchLen: ui.len, rules: { freeChoice: false, immediateCut: true },
-    send: () => {}, onLobby: () => {}, onEvent: onEvent
+    send: () => {}, onLobby: () => {}, onEvent: onEvent, onAsk: from => askPrompt(from)
   });
   resetTable();
   show('sGame');
@@ -156,7 +156,7 @@ function createRoom(tries) {
       name: myName(), cap: ui.cap, code, online: true, speed: 1, matchLen: ui.len, rules: { freeChoice: false, immediateCut: true },
       send: (id, msg) => { const c = conns[id]; if (c && c.open) try { c.send(msg); } catch (e) {} },
       onLobby: lobby => { ui.lobby = lobby; renderLobby(); voice.sync(); },
-      onEvent: onEvent
+      onEvent: onEvent, onAsk: from => askPrompt(from)
     });
     ui.host.broadcastLobby();
     show('sLobby');
@@ -196,7 +196,7 @@ function joinRoom() {
       send: msg => { if (hostConn && hostConn.open) try { hostConn.send(msg); } catch (e) {} },
       onWelcome: () => { done(); show('sLobby'); history.replaceState(null, '', '#room-' + code); },
       onLobby: lobby => { ui.lobby = lobby; if (!lobby.started) { show('sLobby'); renderLobby(); } else if (ui.view) renderGame(); voice.sync(); },
-      onEvent: onEvent,
+      onEvent: onEvent, onAsk: from => askPrompt(from),
       onClosed: reason => { done(); backHome(reason); }
     });
     hostConn = peer.connect(PREFIX + code.toLowerCase(), { reliable: true });
@@ -410,6 +410,27 @@ async function pump() {
       if (ev.type === 'deal') { ui.shown = []; ui.badges = {}; $('over').hidden = true; show('sGame'); }
       ui.view = view; ui.shown = view.trick.slice(); ui.sent = false;
       renderGame();
+    } else if (ev.type === 'asking') {
+      ui.view = view; renderGame();
+      const v = view, nm = i => shortName(i, v);
+      if (ev.from === v.me) toast('You asked ' + nm(ev.to) + ' for their cards…');
+      else if (ev.to !== v.me) toast(nm(ev.from) + ' asked ' + nm(ev.to) + ' for their cards');
+    } else if (ev.type === 'decline') {
+      ui.view = view; renderGame();
+      toast(ev.to === view.me ? 'You said no' : shortName(ev.to, view) + ' said no');
+    } else if (ev.type === 'take') {
+      const v = view, nm = i => shortName(i, v);
+      const fromEl = seatEl(ev.to), toEl = seatEl(ev.from);
+      const a = fromEl && fromEl.getBoundingClientRect(), b = toEl && toEl.getBoundingClientRect();
+      toast(ev.from === v.me ? 'You took ' + nm(ev.to) + '\u2019s cards' : ev.to === v.me ? nm(ev.from) + ' took your cards' : nm(ev.from) + ' took ' + nm(ev.to) + '\u2019s cards');
+      sfx.collect();
+      if (a && b) await flyBacks(a, b, Math.min(ev.count, 6), f);
+      ui.view = view; ui.shown = []; ui.sent = false;
+      badge(ev.from, '+' + ev.count, 'plus', 1800);
+      badge(ev.to, 'SAFE!', 'safe', 2500);
+      if (view.over && view.loser >= 0) ui.stamping = true;
+      renderGame();
+      if (ui.stamping) { await stamp(view.loser, view); ui.stamping = false; renderOver(); }
     } else {
       const from = (ev.p === ui.view.me && (ui.dropRect || document.querySelector('#me [data-card="' + ev.card.s + ev.card.r + '"]'))) || seatEl(ev.p);
       const fromRect = from && (from.getBoundingClientRect ? from.getBoundingClientRect() : from); ui.dropRect = null;
@@ -428,15 +449,21 @@ async function pump() {
         ui.view = temp; ui.shown = r.cards; ui.sent = true;
         const prev = trickRects(); renderGame(); shiftTrick(prev); flyIn(fromRect, f);
         await wait(400 * f);
-        ui.banner = r.cut
-          ? { cut: true, text: 'CUT!', sub: shortName(r.collector, view) + ' picks up ' + r.cards.length + ' cards' }
-          : { cut: false, text: 'Clean round', sub: r.cards.length + ' cards thrown away' };
-        renderCenter();
-        r.cut ? sfx.cut() : sfx.clean();
-        await wait(850 * f);
-        ui.banner = null; renderCenter();
+        if (r.cut && !r.over) {
+          // Every pick-up gets the stamp, with the name of who picks up the cards.
+          sfx.cut();
+          await stamp(r.collector, view, true);
+        } else if (r.cut) {
+          sfx.cut();
+          await wait(500 * f);
+        } else {
+          ui.banner = { cut: false, text: 'Clean round', sub: r.cards.length + ' cards thrown away' };
+          renderCenter(); sfx.clean();
+          await wait(850 * f);
+          ui.banner = null; renderCenter();
+        }
         flyOut(r.cut ? seatEl(r.collector) : $('dpile'), 360 * f);
-        if (r.cut) { badge(r.collector, '+' + r.cards.length + ' PICKED UP', 'col', 2000); sfx.collect(); }
+        if (r.cut) { badge(r.collector, '+' + r.cards.length, 'plus', 1800); sfx.collect(); }
         await wait(420 * f);
         ui.view = view; ui.shown = []; ui.sent = false;
         r.newlyOut.forEach(i => badge(i, 'SAFE!', 'safe', 2500));
@@ -445,7 +472,7 @@ async function pump() {
         else if (view.current === view.me) sfx.turn();
         if (view.over && view.loser >= 0) ui.stamping = true;
         renderGame();
-        if (ui.stamping) { await stamp(view.loser); ui.stamping = false; renderOver(); }
+        if (ui.stamping) { await stamp(view.loser, view); ui.stamping = false; renderOver(); }
       }
     }
   } finally {
@@ -461,17 +488,34 @@ function badgeHTML(b) {
   return '<span class="badge ' + b.kind + '">' + esc(b.text) + '</span>';
 }
 // Big rubber stamp slammed onto the middle of the screen when a game ends with a Ladh.
-async function stamp(seat) {
+async function stamp(seat, v, quick) {
+  v = v || ui.view;
   const app = $('app');
   const el = document.createElement('div');
-  el.className = 'stamp';
+  const who = seat >= 0 && v ? shortName(seat, v) : '';
+  el.className = 'stamp' + (quick ? ' quick' : '');
   el.setAttribute('role', 'img');
-  el.setAttribute('aria-label', 'Ladh, approved by Major');
-  el.innerHTML = '<b>LADH</b><small>Approved by Major</small>';
+  el.setAttribute('aria-label', 'Ladh, approved by Major' + (who ? ', ' + who : ''));
+  el.innerHTML = '<b>LADH</b><small>Approved by Major</small>' + (who ? '<em>' + esc(who) + '</em>' : '');
   app.appendChild(el);
-  setTimeout(() => { sfx.thud(); if (navigator.vibrate) try { navigator.vibrate(40); } catch (e) {} }, 230);
-  await wait(reduced() ? 1400 : 2600);
+  setTimeout(() => { sfx.thud(); if (navigator.vibrate) try { navigator.vibrate(40); } catch (e) {} }, quick ? 150 : 230);
+  await wait(quick ? 1500 : (reduced() ? 1400 : 2600));
   el.remove();
+}
+
+async function flyBacks(a, b, n, f) {
+  if (reduced() || !Element.prototype.animate) return;
+  const app = $('app'), base = app.getBoundingClientRect();
+  const els = [];
+  for (let i = 0; i < Math.max(1, n); i++) {
+    const c = document.createElement('div'); c.className = 'flyback';
+    c.style.left = (a.left + a.width / 2 - base.left - 15) + 'px'; c.style.top = (a.top + a.height / 2 - base.top - 21) + 'px';
+    app.appendChild(c); els.push(c);
+    c.animate([{ transform: 'none' }, { transform: 'translate(' + (b.left + b.width / 2 - a.left - a.width / 2) + 'px,' + (b.top + b.height / 2 - a.top - a.height / 2) + 'px)' }],
+      { duration: 380 * f, delay: i * 45, easing: 'cubic-bezier(.4,0,.2,1)', fill: 'forwards' });
+  }
+  await wait(380 * f + n * 45 + 40);
+  els.forEach(c => c.remove());
 }
 
 function badge(seat, text, kind, ms, card) {
@@ -535,19 +579,22 @@ function repaintSeats() {
     const b = ui.badges[i];
     const lob = ui.lobby && ui.lobby.seats[i];
     const mic = ui.mode === 'solo' ? '' : micIcon(lob ? lob.mic : p.mic, voice.mutedSeat(i));
-    const status = p.out ? '<span class="cnt safe">Safe</span>' : '';
+    const canAsk = v.canAsk && !p.out && p.count > 0 && !ui.asking;
+    const status = p.out ? '<span class="cnt safe">Safe</span>' : p.count > 0 ? '<span class="backs3" aria-hidden="true"><i></i><i></i><i></i></span>' : '';
     const gone = !p.connected && p.kind === 'human' ? ' (left)' : '';
-    return '<button class="seat' + (p.out ? ' out' : '') + '" data-seat="' + i + '" aria-label="' + esc(p.name + (p.out ? ', safe' : '')) + '">' +
+    return '<button class="seat' + (p.out ? ' out' : '') + (canAsk ? ' askable' : '') + '" data-seat="' + i + '" aria-label="' + esc(p.name + (p.out ? ', safe' : '')) + '">' +
       badgeHTML(b) +
       '<span class="av' + (turn ? ' turn' : '') + (voice.talking(i) ? ' talk' : '') + '" style="background:' + p.color + '">' + initial(p.name) + mic + '</span>' +
-      '<span class="nm">' + esc(p.name.replace(' (bot)', '')) + gone + '</span>' + status + '</button>';
+      '<span class="nm">' + esc(p.name.replace(' (bot)', '')) + gone + '</span>' + status + (canAsk ? '<span class="askchip">Ask</span>' : '') + '</button>';
   }).join('');
   const meBadge = $('me').querySelector('.badge'); if (meBadge) meBadge.remove();
   const mb = ui.badges[v.me]; if (mb) $('me').insertAdjacentHTML('afterbegin', badgeHTML(mb));
   const meAv = $('me').querySelector('.av'); if (meAv) meAv.classList.toggle('talk', voice.talking(v.me));
 }
 $('seatsEl').addEventListener('click', e => {
-  const s = e.target.closest('.seat'); if (!s || ui.mode === 'solo') return;
+  const s = e.target.closest('.seat'); if (!s) return;
+  if (s.classList.contains('askable')) { askConfirm(+s.dataset.seat); return; }
+  if (ui.mode === 'solo') return;
   const p = voice.peers().find(x => x.seat === +s.dataset.seat);
   if (p && voice.audios[p.id]) { voice.toggleMute(p.id); toast((voice.muted.has(p.id) ? 'Muted ' : 'Unmuted ') + ui.view.players[p.seat].name); }
 });
@@ -562,10 +609,10 @@ function renderCenter() {
     h += '<div class="trick">' + ui.shown.map(t => '<div class="slot' + (t.cut ? ' cutc' : best && t.p === best.p ? ' hi' : '') + '">' + cardHTML(t.card) +
       '<span class="who">' + esc(shortName(t.p)) + (best && t.p === best.p ? ' ★' : '') + '</span></div>').join('') + '</div>';
     const suit = L.SUIT_NAME[lead] + ' ' + L.SUIT_SYM[lead];
-    h += cut ? '<div class="hint small cut">Cut! ' + esc(shortName(best.p)) + ' has the highest ' + suit + '</div>'
-      : '<div class="hint small">' + suit + ' led • ' + esc(shortName(best.p)) + (best.p === v.me ? ' are' : ' is') + ' highest</div>';
+    h += cut ? '<div class="hint small cut">Cut! <b>' + esc(shortName(best.p)) + '</b> has the highest ' + suit + '</div>'
+      : '<div class="hint small">' + suit + ' led • <b>' + esc(shortName(best.p)) + '</b>' + (best.p === v.me ? ' are' : ' is') + ' highest</div>';
   } else if (!v.over) {
-    const who = v.current === v.me ? 'You start' : esc(shortName(v.current)) + ' starts';
+    const who = v.current === v.me ? '<b>You</b> start' : '<b>' + esc(shortName(v.current)) + '</b> starts';
     h += '<div class="hint">' + (v.first ? who + ' with A♠' : who + ' round ' + v.handNo) + '</div>';
   }
   if (ui.banner) h += '<div class="banner' + (ui.banner.cut ? ' cut' : '') + '">' + ui.banner.text + '<small>' + esc(ui.banner.sub) + '</small></div>';
@@ -583,12 +630,12 @@ function renderMe() {
   else if (v.over) line = '';
   else if (turn) {
     go = true;
-    if (!ui.shown.length) line = v.first ? 'Your turn: play A♠ to start' : 'Your turn: play any card';
+    if (!ui.shown.length) line = v.first ? '<b>Your turn</b>: play A♠ to start' : '<b>Your turn</b>: play any card';
     else {
       const lead = ui.shown[0].card.s;
-      line = v.hand.some(c => c.s === lead) ? 'Your turn: play a ' + L.SUIT_SYM[lead] + ' card' : 'No ' + L.SUIT_SYM[lead] + '? Play any card';
+      line = v.hand.some(c => c.s === lead) ? '<b>Your turn</b>: play a ' + L.SUIT_SYM[lead] + ' card' : 'No ' + L.SUIT_SYM[lead] + '? Play any card';
     }
-  } else line = v.current < 0 ? '' : 'Waiting for ' + esc(shortName(v.current)) + '…';
+  } else line = v.current < 0 ? '' : 'Waiting for <b>' + esc(shortName(v.current)) + '</b>…';
   const ok = c => legal.some(x => x.s === c.s && x.r === c.r);
   const cards = v.hand.map(c => cardHTML(c, ok(c) ? 'ok' : '', true));
   const rows = cards.length > 13 ? [cards.slice(0, Math.ceil(cards.length / 2)), cards.slice(Math.ceil(cards.length / 2))] : [cards];
@@ -783,6 +830,34 @@ $('bBack').addEventListener('click', () => {
 });
 $('leaveStay').addEventListener('click', () => $('dLeave').close());
 $('leaveGo').addEventListener('click', () => { $('dLeave').close(); backHome(''); });
+
+/* ---------------- Asking for a whole hand ---------------- */
+let askTarget = -1, askT = 0;
+function askConfirm(seat) {
+  askTarget = seat;
+  $('askQ').textContent = 'Ask ' + shortName(seat) + ' for all their cards?';
+  $('askInfo').textContent = 'If they agree, their whole hand comes to you and they\u2019re out of this game.';
+  $('dAskConfirm').showModal();
+}
+$('askNo').addEventListener('click', () => $('dAskConfirm').close());
+$('askYes').addEventListener('click', () => {
+  $('dAskConfirm').close();
+  if (askTarget < 0 || !ui.view || !ui.view.canAsk) return;
+  if (ui.mode === 'client') ui.client.ask(askTarget); else ui.host.ask(ui.view.me, askTarget);
+});
+function askPrompt(from) {
+  const v = ui.view; if (!v) return;
+  $('giveQ').textContent = shortName(from) + ' is asking for all your cards';
+  $('giveInfo').textContent = 'If you give your whole hand, you\u2019re out of this game. You can also say no.';
+  $('dGive').showModal();
+  clearTimeout(askT); askT = setTimeout(() => { if ($('dGive').open) $('dGive').close(); }, 19000);
+}
+function sendAnswer(give) {
+  $('dGive').close(); clearTimeout(askT);
+  if (ui.mode === 'client') ui.client.answer(give); else if (ui.host) ui.host.answer(ui.view.me, give);
+}
+$('giveYes').addEventListener('click', () => sendAnswer(true));
+$('giveNo').addEventListener('click', () => sendAnswer(false));
 
 /* ---------------- Dialogs ---------------- */
 $('bHowHome').addEventListener('click', () => $('dHow').showModal());
