@@ -444,7 +444,7 @@ setInterval(() => {
   el.classList.toggle('soon', left <= 3);
 }, 250);
 
-function resetTable() { ui.asking = false; ui.shown = []; ui.banner = null; ui.badges = {}; ui.queue = []; ui.animating = false; ui.view = null; $('over').hidden = true; }
+function resetTable() { ui.rankSeen = new Set(); ui.asking = false; ui.shown = []; ui.banner = null; ui.badges = {}; ui.queue = []; ui.animating = false; ui.view = null; $('over').hidden = true; }
 
 function seatEl(i) { return ui.view && i === ui.view.me ? $('me') : document.querySelector('.seat[data-seat="' + i + '"]'); }
 const reduced = () => !Element.prototype.animate || (window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches);
@@ -458,7 +458,7 @@ async function pump() {
   ui.autoAt = view.autoIn ? t + view.autoIn : 0;
   try {
     if (ev.type === 'deal' || ev.type === 'sync' || !ui.view) {
-      if (ev.type === 'deal') { ui.asking = false; ui.shown = []; ui.badges = {}; $('over').hidden = true; show('sGame'); }
+      if (ev.type === 'deal') { ui.rankSeen = new Set(); ui.asking = false; ui.shown = []; ui.badges = {}; $('over').hidden = true; show('sGame'); }
       ui.view = view; ui.shown = view.trick.slice(); ui.sent = false;
       renderGame();
     } else if (ev.type === 'asking') {
@@ -651,7 +651,9 @@ function renderGame() {
 
 function repaintSeats() {
   const v = ui.view; if (!v) { if (!$('sLobby').hidden) renderLobby(); return; }
-  const others = []; for (let k = 1; k < v.n; k++) others.push((v.me + k) % v.n);
+  // Players who have finished leave the table and move to the ranked list on the side.
+  const others = []; for (let k = 1; k < v.n; k++) { const i = (v.me + k) % v.n; if (!v.players[i].out || (v.over && i === v.loser)) others.push(i); }
+  renderRanks(v);
   $('seatsEl').innerHTML = others.map((i, j) => {
     const p = v.players[i], turn = !v.over && v.current === i && !ui.banner;
     const b = ui.badges[i];
@@ -669,6 +671,25 @@ function repaintSeats() {
   const mb = ui.badges[v.me]; if (mb) $('me').insertAdjacentHTML('afterbegin', badgeHTML(mb));
   const meAv = $('me').querySelector('.av'); if (meAv) meAv.classList.toggle('talk', voice.talking(v.me));
 }
+function renderRanks(v) {
+  const done = (v.finished || []).slice();
+  ui.rankSeen = ui.rankSeen || new Set();
+  $('ranks').innerHTML = done.map((i, k) => {
+    const p = v.players[i], lob = ui.lobby && ui.lobby.seats[i];
+    const mic = ui.mode === 'solo' ? '' : micIcon(lob ? lob.mic : p.mic, i !== v.me && voice.mutedSeat(i));
+    const fresh = !ui.rankSeen.has(i);
+    const nm = i === v.me ? 'You' : p.name.replace(' (bot)', '');
+    return '<button type="button" class="rk' + (fresh ? ' new' : '') + '" data-rk="' + i + '" aria-label="Rank ' + (k + 1) + ', ' + esc(nm) + '"><b>' + (k + 1) + '</b><span>' + esc(nm) + '</span>' + mic + '</button>';
+  }).join('');
+  done.forEach(i => ui.rankSeen.add(i));
+}
+$('ranks').addEventListener('click', e => {
+  const r = e.target.closest('[data-rk]'); if (!r || ui.mode === 'solo' || !ui.view) return;
+  const seat = +r.dataset.rk;
+  if (seat === ui.view.me) { voice.start(); return; }
+  const p = voice.peers().find(x => x.seat === seat);
+  if (p && voice.audios[p.id]) { voice.toggleMute(p.id); toast((voice.muted.has(p.id) ? 'Muted ' : 'Unmuted ') + ui.view.players[seat].name); }
+});
 $('seatsEl').addEventListener('click', e => {
   const s = e.target.closest('.seat'); if (!s) return;
   if (s.classList.contains('askable')) { askConfirm(+s.dataset.seat); return; }

@@ -240,6 +240,14 @@ table.score td.lc span.has{background:#ffffffee;color:var(--cut)}
 @keyframes stampQuick{0%{transform:translate(-50%,-50%) rotate(-22deg) scale(2.4);opacity:0}12%{transform:translate(-50%,-50%) rotate(-12deg) scale(.95);opacity:1}17%{transform:translate(-50%,-50%) rotate(-12deg) scale(1)}75%{transform:translate(-50%,-50%) rotate(-12deg) scale(1);opacity:1}100%{transform:translate(-50%,-50%) rotate(-12deg) scale(1);opacity:0}}
 @keyframes stampIn{0%{transform:translate(-50%,-50%) rotate(-22deg) scale(2.6);opacity:0}9%{transform:translate(-50%,-50%) rotate(-12deg) scale(.94);opacity:1}12%{transform:translate(calc(-50% + 4px),calc(-50% - 3px)) rotate(-11deg) scale(1.02)}15%{transform:translate(calc(-50% - 3px),-50%) rotate(-12deg) scale(1)}80%{transform:translate(-50%,-50%) rotate(-12deg) scale(1);opacity:1}100%{transform:translate(-50%,-50%) rotate(-12deg) scale(1);opacity:0}}
 /* face-down pile of thrown-away cards at the right edge */
+.ranks{position:absolute;left:8px;top:34%;z-index:3;display:flex;flex-direction:column;gap:6px;max-width:30%}
+.ranks:empty{display:none}
+.rk{display:flex;align-items:center;gap:6px;border:1px solid #ffffff22;background:#ffffff14;border-radius:14px;padding:4px 9px 4px 4px;color:var(--text);font:600 13px/1.1 "Nunito Sans",system-ui,sans-serif;text-align:left;max-width:100%}
+.rk b{display:grid;place-items:center;min-width:22px;height:22px;border-radius:11px;background:var(--cream);color:var(--ink);font:800 12px/1 "Nunito Sans",system-ui,sans-serif}
+.rk span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rk .mic{position:static;margin-left:2px}
+.rk.new{animation:rkIn .45s cubic-bezier(.2,.8,.3,1.3)}
+@keyframes rkIn{from{transform:translateX(-30px);opacity:0}to{transform:none;opacity:1}}
 .dpile{position:absolute;right:10px;top:46%;z-index:3;width:42px;height:58px;border:1.5px dashed #c8f0dc55;border-radius:7px;background:none;padding:0}
 .dpile i{position:absolute;inset:0;border-radius:6px;border:2px solid #fff;background:repeating-linear-gradient(45deg,#8e2a22 0 3px,#b3433a 3px 6px);box-shadow:0 2px 5px #0007;opacity:0;transition:opacity .2s}
 .dpile i:nth-child(2){transform:translate(-2px,-2px)}.dpile i:nth-child(3){transform:translate(-4px,-4px)}
@@ -292,6 +300,7 @@ table.score td.lc span.has{background:#ffffffee;color:var(--cut)}
       <div class="menu" id="menu" hidden></div></div>
     <div class="players" id="seatsEl"></div>
     <div class="play" id="center" aria-live="polite"></div>
+    <div class="ranks" id="ranks" aria-label="Finished players"></div>
     <button class="dpile" id="dpile" aria-label="Thrown-away cards"><i></i><i></i><i></i></button>
     <div class="me" id="me"></div>
     <div class="over" id="over" hidden></div>
