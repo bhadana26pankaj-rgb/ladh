@@ -57,6 +57,7 @@
 
     const starter = players.findIndex(p => p.hand.some(c => c.s === 'S' && c.r === 14));
     const g = {
+      rand, voids: {},
       n,
       seed: opts.seed,
       rules: { freeChoice: !!opts.freeChoice, immediateCut: opts.immediateCut !== false },
@@ -152,6 +153,7 @@
     } else {
       g.trick.push({ p: seat, card: pick, cut: true });
       g.cut = true;
+      (g.voids[seat] = g.voids[seat] || {})[g.leadSuit] = true;
       say(g, 'cut', name + ' cuts with ' + cardLabel(pick) + '. Cut!');
       if (g.rules.immediateCut) return { type: 'trick', result: resolve(g) };
     }
@@ -232,6 +234,7 @@
     const a = g.players[from], b = g.players[to];
     const count = b.hand.length;
     a.hand.push(...b.hand); b.hand = [];
+    if (g.voids) delete g.voids[from];
     sortHand(a.hand);
     g.askedHand = g.hand;
     say(g, 'collect', a.name + ' took ' + b.name + '\u2019s ' + count + ' cards.');
@@ -255,12 +258,18 @@
     const legal = legalMoves(g, seat);
     if (legal.length <= 1) return legal[0];
     const low = arr => arr.slice().sort((a, b) => a.r - b.r)[0];
+    const rnd = g.rand || Math.random;
     if (g.trick.length === 0) {
+      // Lead a suit nobody is known to be out of (so the bot isn't cut straight away),
+      // then the shorter suit, with a random pick between equals so play varies.
+      const voidCount = s => active(g).filter(i => i !== seat && g.voids && g.voids[i] && g.voids[i][s]).length;
       const count = {};
-      legal.forEach(c => { if (c.s !== 'S') count[c.s] = (count[c.s] || 0) + 1; });
-      const suits = Object.keys(count).sort((a, b) => count[a] - count[b]);
-      if (suits.length) return low(legal.filter(c => c.s === suits[0]));
-      return low(legal);
+      legal.forEach(c => { count[c.s] = (count[c.s] || 0) + 1; });
+      const score = s => voidCount(s) * 100 + (s === 'S' ? 20 : 0) + count[s] + rnd() * 3;
+      const suits = Object.keys(count).map(s => [s, score(s)]).sort((a, b) => a[1] - b[1]);
+      const inSuit = legal.filter(c => c.s === suits[0][0]).sort((a, b) => a.r - b.r);
+      // Usually the lowest card, sometimes the second lowest.
+      return inSuit.length > 1 && rnd() < 0.3 ? inSuit[1] : inSuit[0];
     }
     const follow = legal.filter(c => c.s === g.leadSuit);
     if (follow.length) return low(follow);

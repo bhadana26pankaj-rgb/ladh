@@ -196,10 +196,19 @@
       const wait = human ? (extraWait || 0) + AUTO_MS : (this.seats[i].kind === 'bot' ? t.bot : 750) + (extraWait || 0);
       this.deadline = human ? Date.now() + wait : 0;
       const hand = g.hand, played = g.trick.length;
-      this.timer = setTimeout(() => {
+      const fire = () => {
         if (this.games !== game || g.over || g.current !== i || g.hand !== hand || g.trick.length !== played || this.pending) return;
+        // On this phone a menu or window is open over the table: hold the timer until it closes.
+        if (human && this.o.isBusy && this.o.isBusy(i)) {
+          this.deadline = Date.now() + AUTO_MS;
+          this.timer = setTimeout(fire, 1000);
+          return;
+        }
+        if (human && this.deadline > Date.now() + 50) { this.timer = setTimeout(fire, this.deadline - Date.now()); return; }
+        if (!human && this.seats[i].kind === 'bot' && this.botAsk(i)) return;
         this.act(i, L.botMove(g, i));
-      }, wait);
+      };
+      this.timer = setTimeout(fire, wait);
     }
 
     // A card from a seat. Checked against the rules; illegal moves are ignored.
@@ -242,6 +251,15 @@
     }
 
     // A player asks another for their whole hand. The other player chooses to give or say no.
+    // Now and then a bot that starts a round asks someone for their whole hand.
+    botAsk(i) {
+      const g = this.g;
+      if (!g || g.trick.length || g.hand < 2 || Math.random() >= 0.15) return false;
+      const targets = g.players.map((p, j) => j).filter(j => L.canTake(g, i, j));
+      if (!targets.length) return false;
+      return this.ask(i, targets[Math.floor(Math.random() * targets.length)]);
+    }
+
     ask(from, to) {
       const g = this.g;
       if (!g || this.pending || !L.canTake(g, from, to) || !this.seats[to]) return false;

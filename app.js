@@ -49,7 +49,7 @@ const sfx = {
   cut: () => { swish(0, 0.11); tone(330, 0.05, 0.18, 'square', 0.06); tone(220, 0.2, 0.25, 'square', 0.06); },
   clean: () => { tone(784, 0, 0.25); tone(1046, 0.1, 0.35); },
   collect: () => { for (let i = 0; i < 6; i++) swish(i * 0.05, 0.05); },
-  turn: () => tone(880, 0, 0.12, 'triangle', 0.08),
+  turn: () => { tone(880, 0, 0.12, 'triangle', 0.08); if (navigator.vibrate) try { navigator.vibrate(25); } catch (e) {} },
   thud: () => { tone(90, 0, 0.22, 'sine', 0.3); tone(60, 0.02, 0.3, 'sine', 0.25); swish(0, 0.06); },
   out: () => [523, 659, 784, 1046].forEach((f, i) => tone(f, i * 0.08, 0.25, 'triangle', 0.1)),
   over: () => [392, 330, 262, 196].forEach((f, i) => tone(f, i * 0.16, 0.35, 'triangle', 0.12))
@@ -100,13 +100,15 @@ $('soloGo').addEventListener('click', () => {
   Object.assign(store, { n: ui.solo.n, free: ui.solo.free, speed: ui.solo.speed, len: ui.len }); save();
   startSolo();
 });
+// The auto play timer waits while a window or the menu is open on the host's own turn.
+function localBusy(seat) { return seat === 0 && (!!document.querySelector('dialog[open]') || !$('menu').hidden); }
 function startSolo() {
   leaveAll();
   actx();
   ui.mode = 'solo';
   ui.host = new R.Host({
     name: myName(), cap: ui.solo.n, speed: ui.solo.speed, matchLen: ui.len, rules: { freeChoice: false, immediateCut: true },
-    send: () => {}, onLobby: () => {}, onEvent: onEvent, onAsk: from => askPrompt(from)
+    send: () => {}, onLobby: () => {}, onEvent: onEvent, onAsk: from => askPrompt(from), isBusy: localBusy
   });
   resetTable();
   show('sGame');
@@ -156,7 +158,7 @@ function createRoom(tries) {
       name: myName(), cap: ui.cap, code, online: true, speed: 1, matchLen: ui.len, rules: { freeChoice: false, immediateCut: true },
       send: (id, msg) => { const c = conns[id]; if (c && c.open) try { c.send(msg); } catch (e) {} },
       onLobby: lobby => { ui.lobby = lobby; renderLobby(); voice.sync(); },
-      onEvent: onEvent, onAsk: from => askPrompt(from)
+      onEvent: onEvent, onAsk: from => askPrompt(from), isBusy: localBusy
     });
     ui.host.broadcastLobby();
     show('sLobby');
@@ -435,6 +437,7 @@ function showReact(seat, e) {
 // The small countdown next to the turn line ("auto in 7s").
 setInterval(() => {
   const el = document.getElementById('autoT'); if (!el) return;
+  if (ui.mode !== 'client' && ui.host && ui.view && !ui.queue.length && !ui.animating) ui.autoAt = ui.host.deadline || 0;
   const left = Math.ceil((ui.autoAt - Date.now()) / 1000);
   if (!ui.autoAt || left > 10 || left < 0) { el.textContent = ''; el.hidden = true; return; }
   el.hidden = false; el.textContent = 'auto in ' + Math.max(0, left) + 's';
@@ -662,6 +665,7 @@ function renderCenter() {
   } else if (!v.over) {
     const who = v.current === v.me ? '<b>You</b> start' : '<b>' + esc(shortName(v.current)) + '</b> starts';
     h += '<div class="hint">' + (v.first ? who + ' with A♠' : who + ' round ' + v.handNo) + '</div>';
+    if (v.canAsk && myTurn()) h += '<div class="hint small tip">Or tap a player above to ask for all their cards</div>';
   }
   if (ui.banner) h += '<div class="banner' + (ui.banner.cut ? ' cut' : '') + '">' + ui.banner.text + '<small>' + esc(ui.banner.sub) + '</small></div>';
   $('center').innerHTML = h;
@@ -687,7 +691,9 @@ function renderMe() {
   if (line && !v.over && !p.out && v.current >= 0 && ui.autoAt) line += ' <span class="auto" id="autoT" hidden></span>';
   const ok = c => legal.some(x => x.s === c.s && x.r === c.r);
   const cards = v.hand.map(c => cardHTML(c, ok(c) ? 'ok' : '', true));
-  const rows = cards.length > 13 ? [cards.slice(0, Math.ceil(cards.length / 2)), cards.slice(Math.ceil(cards.length / 2))] : [cards];
+  const nRows = cards.length > 26 ? 3 : cards.length > 13 ? 2 : 1, per = Math.ceil(cards.length / nRows);
+  const rows = []; for (let k = 0; k < nRows; k++) rows.push(cards.slice(k * per, (k + 1) * per));
+  if (drag && !document.body.contains(drag.b)) drag = null;
   const online = ui.mode !== 'solo';
   const reacts = v.over && !online ? '' : '<div class="reacts">' +
     (online ? '<button type="button" class="rx vb" data-mv="mic"></button>' : '') +
@@ -738,11 +744,12 @@ $('me').addEventListener('click', e => {
   const r = e.target.closest('[data-rx]'); if (r) sendReact(+r.dataset.rx);
 });
 $('me').addEventListener('pointerdown', e => {
+  if (drag && (!document.body.contains(drag.b) || drag.id !== e.pointerId)) { const d = drag; drag = null; d.b.classList.remove('drag'); d.b.style.transform = ''; $('center').classList.remove('drop'); }
   const b = e.target.closest('.card.ok'); if (!b || !myTurn() || drag) return;
   drag = { b, id: e.pointerId, x: e.clientX, y: e.clientY, moved: false };
   try { b.setPointerCapture(e.pointerId); } catch (err) {}
 });
-$('me').addEventListener('pointermove', e => {
+document.addEventListener('pointermove', e => {
   if (!drag || e.pointerId !== drag.id) return;
   const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
   if (!drag.moved && Math.hypot(dx, dy) < 8) return;
@@ -759,6 +766,7 @@ function endDrag(e, cancelled) {
   const over = $('center').classList.contains('drop');
   $('center').classList.remove('drop');
   if (!d.moved) { if (!cancelled) playEl(d.b); return; }
+  ui.dragEnd = Date.now();
   if (!cancelled && over) {
     ui.dropRect = d.b.getBoundingClientRect();
     if (playEl(d.b)) return;
@@ -767,10 +775,14 @@ function endDrag(e, cancelled) {
   d.b.classList.remove('drag');
   d.b.style.transform = '';
 }
-$('me').addEventListener('pointerup', e => endDrag(e, false));
-$('me').addEventListener('pointercancel', e => endDrag(e, true));
-// Keyboard: Enter or Space on a focused card plays it.
-$('me').addEventListener('click', e => { if (e.detail !== 0) return; const b = e.target.closest('.card.ok'); if (b) playEl(b); });
+// Listen on the whole page, so a card dropped anywhere (even off the hand) always ends the drag.
+document.addEventListener('pointerup', e => endDrag(e, false));
+document.addEventListener('pointercancel', e => endDrag(e, true));
+// A plain click (keyboard Enter/Space, or a tap the pointer events missed) also plays the card.
+$('me').addEventListener('click', e => {
+  const b = e.target.closest('.card.ok'); if (!b || drag || Date.now() - (ui.dragEnd || 0) < 500) return;
+  playEl(b);
+});
 $('me').addEventListener('keydown', e => {
   if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
   const list = [...$('me').querySelectorAll('.card.ok')]; if (!list.length) return;
