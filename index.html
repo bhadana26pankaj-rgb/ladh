@@ -307,6 +307,8 @@ table.score td.lc span.has{background:#ffffffee;color:var(--cut)}
     <li><b class="n">2</b><span>Whoever has the <b>A♠</b> starts. Then everyone plays a card of the <b>same suit</b> as the first card.</span></li>
     <li><b class="n">3</b><span>If everyone follows suit, the cards are thrown away. The <b>highest card</b> starts the next round.</span></li>
     <li><b class="n">4</b><span>No card of that suit? Play <b>any card</b>. That's a <b>cut</b>: the round stops, and whoever played the highest card of the suit <b>picks up all the cards</b>.</span></li>
+    <li><b class="n">5</b><span>When you start a round, you can <b>ask a player for their cards</b>. If they say yes, you see how many they have and choose whether to take them. If you take them, they're out.</span></li>
+    <li><b class="n">6</b><span><b>Last two players:</b> if your last card is the highest in the round, the other player's cards are shuffled and shared between you, and you start.</span></li>
   </ol>
   <p class="note">The cards you can play are lifted and outlined in gold. Just tap one.</p>
   <button class="btn main" id="howClose" style="margin-top:12px">Got it</button>
@@ -367,8 +369,15 @@ table.score td.lc span.has{background:#ffffffee;color:var(--cut)}
 <dialog id="dGive" aria-labelledby="giveQ">
   <h2 id="giveQ">Someone is asking for your cards</h2>
   <p id="giveInfo" style="margin:0 0 14px"></p>
-  <button class="btn main" id="giveYes">Give my whole hand</button>
-  <button class="btn" id="giveNo" style="margin-top:10px">Say no</button>
+  <button class="btn main" id="giveYes">Yes</button>
+  <button class="btn" id="giveNo" style="margin-top:10px">No</button>
+</dialog>
+
+<dialog id="dTake" aria-labelledby="takeQ">
+  <h2 id="takeQ">They said yes</h2>
+  <p id="takeInfo" style="margin:0 0 14px"></p>
+  <button class="btn main" id="takeYes">Take them</button>
+  <button class="btn" id="takeNo" style="margin-top:10px">Not now</button>
 </dialog>
 
 <dialog id="dPile" aria-labelledby="pileT">

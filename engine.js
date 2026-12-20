@@ -189,6 +189,21 @@
       say(g, 'clean', 'Clean hand. ' + g.players[best.p].name + ' wins with ' + cardLabel(best.card) +
         '; ' + cards.length + ' cards go to the discard pile.');
       next = best.p;
+      // Last two players: if the winner just played their last card, the other player's cards
+      // are shuffled and split between the two of them, and the winner starts the next round.
+      const other = g.order.find(i => i !== best.p);
+      if (g.order.length === 2 && g.players[best.p].hand.length === 0 && other != null && g.players[other].hand.length >= 2) {
+        const pool = g.players[other].hand.splice(0);
+        const rnd = g.rand || Math.random;
+        for (let i = pool.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [pool[i], pool[j]] = [pool[j], pool[i]]; }
+        const half = Math.floor(pool.length / 2);
+        g.players[best.p].hand.push(...pool.slice(0, half));
+        g.players[other].hand.push(...pool.slice(half));
+        sortHand(g.players[best.p].hand); sortHand(g.players[other].hand);
+        if (g.voids) { delete g.voids[best.p]; delete g.voids[other]; }
+        result.split = { winner: best.p, other, count: pool.length, got: half };
+        say(g, 'split', g.players[best.p].name + ' played the highest last card, so ' + g.players[other].name + '\u2019s ' + pool.length + ' cards are shuffled and shared between them.');
+      }
     }
 
     // Anyone who has emptied their hand is out (the collector never is).

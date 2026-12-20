@@ -34,7 +34,7 @@
       })),
       hand: seat >= 0 ? g.players[seat].hand.map(plainCard) : [],
       legal: seat >= 0 ? L.legalMoves(g, seat).map(plainCard) : [],
-      canAsk: seat >= 0 && g.current === seat && g.trick.length === 0 && !g.over && g.askedHand !== g.hand,
+      canAsk: seat >= 0 && g.current === seat && g.trick.length === 0 && !g.over && g.askedHand !== g.hand && g.askTried !== g.hand,
       current: g.current,
       handNo: g.hand,
       first: g.first,
@@ -214,7 +214,7 @@
     // A card from a seat. Checked against the rules; illegal moves are ignored.
     act(seat, card) {
       const g = this.g;
-      if (!g || g.over || seat !== g.current || !card) return false;
+      if (!g || g.over || seat !== g.current || !card || this.pending) return false;
       let ev;
       try { ev = L.play(g, seat, { s: card.s, r: card.r }); } catch (e) { return false; }
       if (g.over && this.match) this.record();
@@ -246,6 +246,7 @@
       if (msg.t === 'play' && msg.card && typeof msg.card === 'object') this.act(seat, { s: String(msg.card.s), r: Number(msg.card.r) });
       else if (msg.t === 'ask') this.ask(seat, Number(msg.target));
       else if (msg.t === 'answer') this.answer(seat, !!msg.give);
+      else if (msg.t === 'take') this.confirm(seat, !!msg.take);
       else if (msg.t === 'react') this.react(seat, msg.e);
       else if (msg.t === 'mic') this.setMic(seat, msg.state);
     }
@@ -260,17 +261,18 @@
       return this.ask(i, targets[Math.floor(Math.random() * targets.length)]);
     }
 
+    // Asking for a whole hand: A asks B, B says yes or no, then A sees how many cards B has and decides.
     ask(from, to) {
       const g = this.g;
-      if (!g || this.pending || !L.canTake(g, from, to) || !this.seats[to]) return false;
-      this.pending = { from, to };
+      if (!g || this.pending || g.askTried === g.hand || !L.canTake(g, from, to) || !this.seats[to]) return false;
+      g.askTried = g.hand;
+      this.pending = { from, to, stage: 'ask' };
       clearTimeout(this.timer); this.deadline = 0;
-      const s = this.seats[to];
       clearTimeout(this.askTimer);
       if (this.autoSeat(to)) this.askTimer = setTimeout(() => this.answer(to, true), 900);
       else {
         if (to === 0) this.o.onAsk && this.o.onAsk(from);
-        else this.o.send(s.conn, { t: 'ask', from });
+        else this.o.send(this.seats[to].conn, { t: 'ask', from });
         this.askTimer = setTimeout(() => this.answer(to, false), 20000);
       }
       this.emit({ type: 'asking', from, to });
@@ -279,9 +281,29 @@
 
     answer(seat, give) {
       const p = this.pending, g = this.g;
-      if (!p || p.to !== seat || !g) return;
+      if (!p || p.stage !== 'ask' || p.to !== seat || !g) return;
+      clearTimeout(this.askTimer);
+      if (!give || !L.canTake(g, p.from, p.to)) { this.pending = null; this.schedule(); this.emit({ type: 'decline', from: p.from, to: p.to }); return; }
+      p.stage = 'confirm';
+      const count = g.players[p.to].hand.length;
+      if (this.autoSeat(p.from)) {
+        // A bot takes a small hand, and sometimes a bigger one.
+        const mine = g.players[p.from].hand.length;
+        const take = count <= Math.max(4, mine / 2) || Math.random() < 0.3;
+        this.askTimer = setTimeout(() => this.confirm(p.from, take), 1100);
+      } else {
+        if (p.from === 0) this.o.onConfirm && this.o.onConfirm(p.to, count);
+        else this.o.send(this.seats[p.from].conn, { t: 'confirm', to: p.to, count });
+        this.askTimer = setTimeout(() => this.confirm(p.from, false), 20000);
+      }
+      this.emit({ type: 'agreed', from: p.from, to: p.to, count });
+    }
+
+    confirm(seat, take) {
+      const p = this.pending, g = this.g;
+      if (!p || p.stage !== 'confirm' || p.from !== seat || !g) return;
       this.pending = null; clearTimeout(this.askTimer);
-      if (!give || !L.canTake(g, p.from, p.to)) { this.schedule(); this.emit({ type: 'decline', from: p.from, to: p.to }); return; }
+      if (!take || !L.canTake(g, p.from, p.to)) { this.schedule(); this.emit({ type: 'notake', from: p.from, to: p.to }); return; }
       const r = L.takeHand(g, p.from, p.to);
       if (g.over && this.match) this.record();
       this.schedule(1400);
@@ -324,12 +346,14 @@
     play(card) { this.o.send({ t: 'play', card: { s: card.s, r: card.r } }); }
     ask(target) { this.o.send({ t: 'ask', target }); }
     answer(give) { this.o.send({ t: 'answer', give: !!give }); }
+    confirm(take) { this.o.send({ t: 'take', take: !!take }); }
     react(e) { this.o.send({ t: 'react', e }); }
     mic(state) { this.o.send({ t: 'mic', state }); }
     handle(msg) {
       if (!msg || typeof msg !== 'object') return;
       if (msg.t === 'welcome') { this.seat = msg.seat; this.o.onWelcome && this.o.onWelcome(msg.seat); }
       else if (msg.t === 'ask') this.o.onAsk && this.o.onAsk(Number(msg.from));
+      else if (msg.t === 'confirm') this.o.onConfirm && this.o.onConfirm(Number(msg.to), Number(msg.count));
       else if (msg.t === 'lobby') this.o.onLobby && this.o.onLobby(msg.lobby);
       else if (msg.t === 'ev') this.o.onEvent && this.o.onEvent(msg.ev, msg.view);
       else if (msg.t === 'deny' || msg.t === 'bye') this.o.onClosed && this.o.onClosed(String(msg.reason || 'The room closed.'));

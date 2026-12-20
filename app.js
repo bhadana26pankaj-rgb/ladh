@@ -108,7 +108,7 @@ function startSolo() {
   ui.mode = 'solo';
   ui.host = new R.Host({
     name: myName(), cap: ui.solo.n, speed: ui.solo.speed, matchLen: ui.len, rules: { freeChoice: false, immediateCut: true },
-    send: () => {}, onLobby: () => {}, onEvent: onEvent, onAsk: from => askPrompt(from), isBusy: localBusy
+    send: () => {}, onLobby: () => {}, onEvent: onEvent, onAsk: from => askPrompt(from), onConfirm: takePrompt, isBusy: localBusy
   });
   resetTable();
   show('sGame');
@@ -158,7 +158,7 @@ function createRoom(tries) {
       name: myName(), cap: ui.cap, code, online: true, speed: 1, matchLen: ui.len, rules: { freeChoice: false, immediateCut: true },
       send: (id, msg) => { const c = conns[id]; if (c && c.open) try { c.send(msg); } catch (e) {} },
       onLobby: lobby => { ui.lobby = lobby; renderLobby(); voice.sync(); },
-      onEvent: onEvent, onAsk: from => askPrompt(from), isBusy: localBusy
+      onEvent: onEvent, onAsk: from => askPrompt(from), onConfirm: takePrompt, isBusy: localBusy
     });
     ui.host.broadcastLobby();
     show('sLobby');
@@ -198,7 +198,7 @@ function joinRoom() {
       send: msg => { if (hostConn && hostConn.open) try { hostConn.send(msg); } catch (e) {} },
       onWelcome: () => { done(); show('sLobby'); history.replaceState(null, '', '#room-' + code); },
       onLobby: lobby => { ui.lobby = lobby; if (!lobby.started) { show('sLobby'); renderLobby(); } else if (ui.view) renderGame(); voice.sync(); },
-      onEvent: onEvent, onAsk: from => askPrompt(from),
+      onEvent: onEvent, onAsk: from => askPrompt(from), onConfirm: takePrompt,
       onClosed: reason => { done(); backHome(reason); }
     });
     hostConn = peer.connect(PREFIX + code.toLowerCase(), { reliable: true });
@@ -444,7 +444,7 @@ setInterval(() => {
   el.classList.toggle('soon', left <= 3);
 }, 250);
 
-function resetTable() { ui.shown = []; ui.banner = null; ui.badges = {}; ui.queue = []; ui.animating = false; ui.view = null; $('over').hidden = true; }
+function resetTable() { ui.asking = false; ui.shown = []; ui.banner = null; ui.badges = {}; ui.queue = []; ui.animating = false; ui.view = null; $('over').hidden = true; }
 
 function seatEl(i) { return ui.view && i === ui.view.me ? $('me') : document.querySelector('.seat[data-seat="' + i + '"]'); }
 const reduced = () => !Element.prototype.animate || (window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches);
@@ -458,18 +458,34 @@ async function pump() {
   ui.autoAt = view.autoIn ? t + view.autoIn : 0;
   try {
     if (ev.type === 'deal' || ev.type === 'sync' || !ui.view) {
-      if (ev.type === 'deal') { ui.shown = []; ui.badges = {}; $('over').hidden = true; show('sGame'); }
+      if (ev.type === 'deal') { ui.asking = false; ui.shown = []; ui.badges = {}; $('over').hidden = true; show('sGame'); }
       ui.view = view; ui.shown = view.trick.slice(); ui.sent = false;
       renderGame();
     } else if (ev.type === 'asking') {
+      ui.asking = true;
       ui.view = view; renderGame();
       const v = view, nm = i => shortName(i, v);
       if (ev.from === v.me) toast('You asked ' + nm(ev.to) + ' for their cards…');
       else if (ev.to !== v.me) toast(nm(ev.from) + ' asked ' + nm(ev.to) + ' for their cards');
     } else if (ev.type === 'decline') {
+      ui.asking = false;
       ui.view = view; renderGame();
       toast(ev.to === view.me ? 'You said no' : shortName(ev.to, view) + ' said no');
+    } else if (ev.type === 'agreed') {
+      ui.view = view; renderGame();
+      const nm = i => shortName(i, view);
+      if (ev.from === view.me) toast(nm(ev.to) + ' said yes. They have ' + ev.count + ' cards.');
+      else if (ev.to === view.me) toast('You said yes. ' + nm(ev.from) + ' is deciding\u2026');
+      else toast(nm(ev.to) + ' said yes. ' + nm(ev.from) + ' is deciding\u2026');
+    } else if (ev.type === 'notake') {
+      ui.asking = false;
+      if ($('dTake').open) $('dTake').close();
+      ui.view = view; renderGame();
+      const nm = i => shortName(i, view);
+      toast(ev.from === view.me ? 'You left ' + nm(ev.to) + '\u2019s cards' : nm(ev.from) + ' didn\u2019t take ' + (ev.to === view.me ? 'your' : nm(ev.to) + '\u2019s') + ' cards');
     } else if (ev.type === 'take') {
+      ui.asking = false;
+      if ($('dTake').open) $('dTake').close();
       const v = view, nm = i => shortName(i, v);
       const fromEl = seatEl(ev.to), toEl = seatEl(ev.from);
       const a = fromEl && fromEl.getBoundingClientRect(), b = toEl && toEl.getBoundingClientRect();
@@ -515,6 +531,17 @@ async function pump() {
           flyOut(seatEl(r.collector), 360 * f);
           badge(r.collector, '+' + r.cards.length, 'plus', 1800); sfx.collect();
           await wait(420 * f);
+        }
+        if (r.split) {
+          // Last two: the winner's last card was highest, so the other player's cards are shared out.
+          const sp = r.split, nm = i => shortName(i, view);
+          toast(sp.winner === view.me ? 'Your last card was highest! ' + nm(sp.other) + '\u2019s cards are shared between you'
+            : nm(sp.winner) + '\u2019s last card was highest! ' + (sp.other === view.me ? 'Your' : nm(sp.other) + '\u2019s') + ' cards are shared');
+          const a = seatEl(sp.other), b = seatEl(sp.winner);
+          ui.view = view; ui.shown = []; renderGame();
+          if (a && b) { sfx.collect(); await flyBacks(a.getBoundingClientRect(), b.getBoundingClientRect(), Math.min(sp.got, 6), f); }
+          if (sp.got) badge(sp.winner, '+' + sp.got, 'plus', 1800);
+          await wait(300);
         }
         ui.view = view; ui.shown = []; ui.sent = false;
         r.newlyOut.forEach(i => badge(i, 'SAFE!', 'safe', 2500));
@@ -671,7 +698,7 @@ function renderCenter() {
   $('center').innerHTML = h;
 }
 
-function myTurn() { const v = ui.view; return !!(v && !v.over && v.current === v.me && !ui.sent && !ui.banner); }
+function myTurn() { const v = ui.view; return !!(v && !v.over && v.current === v.me && !ui.sent && !ui.banner && !ui.asking); }
 
 function renderMe() {
   const v = ui.view, p = v.players[v.me];
@@ -908,7 +935,7 @@ let askTarget = -1, askT = 0;
 function askConfirm(seat) {
   askTarget = seat;
   $('askQ').textContent = 'Ask ' + shortName(seat) + ' for all their cards?';
-  $('askInfo').textContent = 'If they agree, their whole hand comes to you and they\u2019re out of this game.';
+  $('askInfo').textContent = 'If they say yes, you\u2019ll see how many cards they have and choose whether to take them.';
   $('dAskConfirm').showModal();
 }
 $('askNo').addEventListener('click', () => $('dAskConfirm').close());
@@ -920,10 +947,31 @@ $('askYes').addEventListener('click', () => {
 function askPrompt(from) {
   const v = ui.view; if (!v) return;
   $('giveQ').textContent = shortName(from) + ' is asking for all your cards';
-  $('giveInfo').textContent = 'If you give your whole hand, you\u2019re out of this game. You can also say no.';
+  $('giveInfo').textContent = 'If you say yes, they see how many cards you have and choose whether to take them. If they take them, you\u2019re out of this game.';
+  $('giveYes').textContent = 'Yes'; $('giveNo').textContent = 'No';
   $('dGive').showModal();
   clearTimeout(askT); askT = setTimeout(() => { if ($('dGive').open) $('dGive').close(); }, 19000);
 }
+let takeFrom = -1, takeT = 0;
+function takePrompt(to, count) {
+  if (!ui.view) return;
+  takeFrom = to;
+  $('takeQ').textContent = shortName(to) + ' said yes';
+  $('takeInfo').textContent = 'They have ' + count + ' card' + (count === 1 ? '' : 's') + '. Take them all? If you do, they\u2019re out of this game.';
+  $('takeYes').textContent = 'Take ' + count + ' card' + (count === 1 ? '' : 's');
+  $('dTake').showModal();
+  clearTimeout(takeT); takeT = setTimeout(() => { if ($('dTake').open) $('dTake').close(); }, 19000);
+}
+function sendTake(take) {
+  if (takeFrom < 0) return;
+  takeFrom = -1;
+  $('dTake').close(); clearTimeout(takeT);
+  if (ui.mode === 'client') ui.client.confirm(take); else if (ui.host) ui.host.confirm(ui.view.me, take);
+}
+$('takeYes').addEventListener('click', () => sendTake(true));
+$('takeNo').addEventListener('click', () => sendTake(false));
+// Closing the window any other way counts as not taking the cards.
+$('dTake').addEventListener('close', () => sendTake(false));
 function sendAnswer(give) {
   $('dGive').close(); clearTimeout(askT);
   if (ui.mode === 'client') ui.client.answer(give); else if (ui.host) ui.host.answer(ui.view.me, give);
