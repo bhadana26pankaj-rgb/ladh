@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#ffffff">
 <title>Earbud Translator</title>
+<link rel="preconnect" href="https://api.sarvam.ai" crossorigin>
 <style>
   :root {
     --bg1:#ffffff; --bg2:#f1f4fa; --ink:#1f2633; --muted:#8a93a5; --line:#e4e8f0;
@@ -40,6 +41,7 @@
   footer { padding:0 20px calc(26px + env(safe-area-inset-bottom)); display:flex; flex-direction:column; align-items:center; gap:12px; }
   #status { font-size:13px; color:var(--muted); min-height:18px; text-align:center; }
   #status.err { color:var(--stop); }
+  #timing { font-size:11px; color:#a7afbd; min-height:14px; text-align:center; margin-top:-6px; }
   #go { position:relative; width:84px; height:84px; border-radius:50%; border:0; background:var(--mic); color:#fff; display:grid; place-items:center; box-shadow:0 10px 24px rgba(47,58,82,.25); }
   #go.on { background:var(--stop); box-shadow:0 10px 24px rgba(217,83,79,.3); }
   #ring { position:absolute; inset:-8px; border-radius:50%; border:3px solid rgba(217,83,79,.35); opacity:0; transition:transform .08s, opacity .2s; pointer-events:none; }
@@ -99,6 +101,7 @@
 
 <footer>
   <div id="status">Tap the mic to start</div>
+  <div id="timing"></div>
   <button id="go" aria-label="Start listening">
     <span id="ring"></span>
     <svg id="micIcon" width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>
