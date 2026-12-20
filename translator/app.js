@@ -17,10 +17,15 @@
   const $ = (id) => document.getElementById(id);
   const els = {
     key: $('key'), saveKey: $('saveKey'), testKey: $('testKey'), forgetKey: $('forgetKey'),
-    go: $('go'), status: $('status'), meter: $('meter').firstElementChild, log: $('log'),
+    go: $('go'), status: $('status'), ring: $('ring'), micIcon: $('micIcon'), stopIcon: $('stopIcon'), caption: $('caption'),
     enEar: $('enEar'), earTest: $('earTest'), enVoice: $('enVoice'), hiVoice: $('hiVoice'), pace: $('pace'), mic: $('mic'),
-    leftLbl: $('leftLbl'), rightLbl: $('rightLbl'),
+    sides: [$('sideL'), $('sideR')], settings: $('settings'),
   };
+  const openSettings = () => els.settings.classList.add('open');
+  const closeSettings = () => els.settings.classList.remove('open');
+  $('openSettings').onclick = openSettings;
+  $('closeSettings').onclick = closeSettings;
+  $('sheetBg').onclick = closeSettings;
 
   // ---------- settings ----------
   const store = {
@@ -36,12 +41,18 @@
   els.enEar.value = store.get('enEar', '0');
   els.pace.value = store.get('pace', '1.15');
   const savedKey = store.get('key', '');
-  if (savedKey) { els.key.value = savedKey; setStatus('Key saved on this phone. Tap Start.'); }
+  if (savedKey) els.key.value = savedKey;
+  // Each earbud column: input language above, output language below.
   function earLabels() {
-    const en = Number(els.enEar.value);
-    els.leftLbl.textContent = en === 0 ? 'English' : 'Hindi';
-    els.rightLbl.textContent = en === 0 ? 'Hindi' : 'English';
+    const enEar = Number(els.enEar.value);
+    els.sides.forEach((side, i) => {
+      const english = i === enEar;
+      side.querySelector('[data-role="in"]').textContent = english ? 'Hindi' : 'English';
+      side.querySelector('[data-role="out"]').textContent = english ? 'English' : 'Hindi';
+      side.classList.toggle('to-hi', !english);
+    });
   }
+  function setActive(ear) { els.sides.forEach((s, i) => s.classList.toggle('active', i === ear)); }
   earLabels();
   els.enEar.onchange = () => { store.set('enEar', els.enEar.value); earLabels(); };
   els.enVoice.onchange = () => store.set('enVoice', els.enVoice.value);
@@ -170,9 +181,10 @@
 
   els.earTest.onclick = async () => {
     ensureCtx(); await ctx.resume();
-    setStatus('Left ear now…'); await tone(600, 600, 0);
+    closeSettings();
+    setActive(0); setStatus('Left ear now…'); await tone(600, 600, 0);
     await new Promise((r) => setTimeout(r, 300));
-    setStatus('Right ear now…'); await tone(900, 600, 1);
+    setActive(1); setStatus('Right ear now…'); await tone(900, 600, 1); setActive(-1);
     setStatus('If both ears heard both beeps, the earbuds are mixing to mono (see the microphone note in Settings).');
   };
 
@@ -221,7 +233,7 @@
 
   function onFrame(frame) {
     const level = rms(frame);
-    els.meter.style.width = Math.min(100, level * 600) + '%';
+    els.ring.style.transform = 'scale(' + (1 + Math.min(0.35, level * 3)) + ')';
     if (state === 'working') return;                       // one sentence at a time: ignore the mic while translating/playing
     const ev = vad.push(level);
     if (state === 'listening' || state === 'waitMore') {
@@ -298,14 +310,16 @@
       if (fromHindi) { outText = english; outLang = 'en-IN'; ear = enEar; }
       else { outText = await englishToHindi(english); outLang = 'hi-IN'; ear = 1 - enEar; }
       if (!running) return;
-      addTurn(fromHindi, english, outText);
+      els.caption.textContent = outText;
+      setActive(ear);
       const audio = await speak(outText, outLang);
       if (!running) return;
       setStatus(fromHindi ? 'Speaking English…' : 'Speaking Hindi…');
       await playInEar(audio, ear);
       if (!running) return;
+      setActive(-1);
       await tone(880, 150, null);               // "your turn" beep in both ears
-    } catch (e) { return fail(e); }
+    } catch (e) { setActive(-1); return fail(e); }
     resume();
   }
 
@@ -324,19 +338,8 @@
     setTimeout(() => { if (running && state === 'listening') setStatus('Listening…'); }, 4000);
   }
 
-  function addTurn(fromHindi, english, outText) {
-    const d = document.createElement('div');
-    d.className = 'turn ' + (fromHindi ? 'en' : 'hi');
-    d.innerHTML = '<div class="tag"></div><div class="out"></div><div class="src"></div>';
-    d.querySelector('.tag').textContent = fromHindi ? 'Hindi speaker → English' : 'English speaker → Hindi';
-    d.querySelector('.out').textContent = outText;
-    d.querySelector('.src').textContent = fromHindi ? '' : 'Heard: ' + english;
-    els.log.prepend(d);
-    while (els.log.children.length > 30) els.log.lastChild.remove();
-  }
-
   async function start() {
-    if (!apiKey()) { setStatus('Paste your Sarvam key first.', true); return; }
+    if (!apiKey()) { setStatus('Add your Sarvam key in Settings first.', true); openSettings(); return; }
     store.set('key', apiKey());
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { setStatus('This browser has no microphone access. Open the page in Chrome or Safari over https.', true); return; }
     ensureCtx(); await ctx.resume();
@@ -366,7 +369,7 @@
     try { wakeLock = await navigator.wakeLock.request('screen'); } catch {}
     running = true;
     resetCapture(); state = 'listening';
-    els.go.textContent = 'Stop'; els.go.classList.add('on');
+    els.go.classList.add('on'); els.micIcon.classList.add('hidden'); els.stopIcon.classList.remove('hidden');
     setStatus('Listening…');
   }
 
@@ -376,9 +379,9 @@
     if (stream) stream.getTracks().forEach((t) => t.stop());
     stream = null; micNode = null; tapNode = null;
     try { wakeLock && wakeLock.release(); } catch {} wakeLock = null;
-    els.go.textContent = 'Start'; els.go.classList.remove('on');
-    els.meter.style.width = '0';
-    setStatus('Stopped.');
+    els.go.classList.remove('on'); els.micIcon.classList.remove('hidden'); els.stopIcon.classList.add('hidden');
+    els.ring.style.transform = ''; setActive(-1);
+    setStatus('Tap the mic to start');
   }
 
   els.go.onclick = () => (running ? stop() : start());
