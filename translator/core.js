@@ -26,6 +26,32 @@
     return w.length >= 3;
   }
 
+  // Hindi is verb-final: these words usually close a sentence.
+  const HI_ENDERS = new Set(['है', 'हैं', 'हूँ', 'हूं', 'हो', 'था', 'थी', 'थे', 'थीं', 'गया', 'गई', 'गए', 'गयी', 'किया', 'दिया', 'लिया',
+    'हुआ', 'हुई', 'हुए', 'चाहिए', 'रहा', 'रही', 'रहे', 'सकता', 'सकती', 'सकते', 'नहीं', 'हाँ', 'हां', 'जी', 'ठीक', 'धन्यवाद', 'शुक्रिया',
+    'करो', 'करें', 'करिए', 'बताओ', 'बताइए']);
+  const HI_OPENERS = new Set(['और', 'लेकिन', 'पर', 'कि', 'तो', 'का', 'की', 'के', 'को', 'में', 'से', 'ने', 'या', 'क्योंकि', 'जो', 'अगर', 'जब',
+    'मैं', 'हम', 'मेरा', 'मेरी', 'मेरे', 'यह', 'वह', 'एक']);
+
+  // Sentence check for the language that was spoken (transcript in its own script).
+  function isCompleteIn(text, lang) {
+    const base = String(lang || '').slice(0, 2).toLowerCase();
+    if (base === 'en' || !base) return isComplete(text);
+    const w = words(text);
+    if (w.length === 0) return false;
+    if (/[.?!।॥]["')\]]?$/.test(w[w.length - 1]) && w.length >= 2) return true;
+    const last = w[w.length - 1].replace(/[,;:।.?!]+$/, '');
+    if (base === 'hi') {
+      if (HI_OPENERS.has(last)) return false;
+      if (HI_ENDERS.has(last)) return true;
+      if (/(गा|गी|गे)$/.test(last)) return true;
+      return w.length >= 4;
+    }
+    return w.length >= 3;
+  }
+
+  function langBase(code) { return String(code || '').slice(0, 2).toLowerCase(); }
+
   // Average-based downsampler, e.g. 48000 Hz -> 16000 Hz.
   function downsample(input, fromRate, toRate) {
     if (fromRate === toRate) return Float32Array.from(input);
@@ -106,7 +132,7 @@
   function isHindiCode(code) { return /^hi/i.test(code || ''); }
   function hasDevanagari(text) { return /[\u0900-\u097F]/.test(text || ''); }
 
-  const api = { EN_OPENERS, words, isComplete, downsample, encodeWav, rms, Vad, isHindiCode, hasDevanagari };
+  const api = { EN_OPENERS, words, isComplete, isCompleteIn, langBase, downsample, encodeWav, rms, Vad, isHindiCode, hasDevanagari };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Core = api;
 })(typeof self !== 'undefined' ? self : this);

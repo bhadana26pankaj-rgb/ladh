@@ -1,10 +1,10 @@
 // Earbud Translator, online version. Everything runs through Sarvam's APIs:
-//   speech -> Saaras v4 (/speech-to-text, mode=translate, language auto-detect) -> English text + detected language
-//   if the speaker used English: English -> Hindi with Mayura (/translate)
-//   text -> Bulbul v3 (/text-to-speech) -> played into one earbud only.
+//   speech -> Saaras v4 (/speech-to-text, transcribe, language auto-detect) -> text + detected language
+//   for each earbud whose chosen language differs: text -> that language (/translate, Mayura or Sarvam-Translate)
+//   -> Bulbul v3 (/text-to-speech) -> played into that earbud only.
 (function () {
   'use strict';
-  const { Vad, rms, downsample, encodeWav, isComplete, isHindiCode, hasDevanagari } = window.Core;
+  const { Vad, rms, downsample, encodeWav, isCompleteIn, langBase, hasDevanagari } = window.Core;
 
   const API = 'https://api.sarvam.ai';
   const STT_RATE = 16000;
@@ -12,13 +12,22 @@
   const PREROLL_MS = 300;
   const CAP_MS = 8000;        // longest sentence before we cut it
   const MORE_WAIT_MS = 2000;  // extra wait when a sentence sounds unfinished
+  const ECHO_GUARD_MS = 400;  // keep ignoring the mic briefly after playback so it can't hear its own tail
+  // Languages Sarvam can both translate into and speak (Bulbul v3).
+  const LANGS = [['en-IN', 'English'], ['hi-IN', 'Hindi'], ['bn-IN', 'Bengali'], ['gu-IN', 'Gujarati'], ['kn-IN', 'Kannada'],
+    ['ml-IN', 'Malayalam'], ['mr-IN', 'Marathi'], ['od-IN', 'Odia'], ['pa-IN', 'Punjabi'], ['ta-IN', 'Tamil'], ['te-IN', 'Telugu']];
+  const MAYURA = new Set(LANGS.map((l) => l[0]));
+  const LANG_NAMES = { 'as-IN': 'Assamese', 'ur-IN': 'Urdu', 'ne-IN': 'Nepali', 'kok-IN': 'Konkani', 'ks-IN': 'Kashmiri', 'sd-IN': 'Sindhi',
+    'sa-IN': 'Sanskrit', 'sat-IN': 'Santali', 'mni-IN': 'Manipuri', 'brx-IN': 'Bodo', 'mai-IN': 'Maithili', 'doi-IN': 'Dogri' };
+  LANGS.forEach(([c, n]) => { LANG_NAMES[c] = n; });
+  const langName = (c) => LANG_NAMES[c] || c;
   const VOICES = ['shubh', 'aditya', 'rahul', 'rohan', 'amit', 'dev', 'kabir', 'varun', 'priya', 'ritu', 'neha', 'pooja', 'simran', 'kavya', 'ishita', 'shreya'];
 
   const $ = (id) => document.getElementById(id);
   const els = {
     key: $('key'), saveKey: $('saveKey'), testKey: $('testKey'), forgetKey: $('forgetKey'),
     go: $('go'), status: $('status'), ring: $('ring'), micIcon: $('micIcon'), stopIcon: $('stopIcon'), caption: $('caption'),
-    enEar: $('enEar'), earTest: $('earTest'), enVoice: $('enVoice'), hiVoice: $('hiVoice'), pace: $('pace'), mic: $('mic'),
+    outs: [$('outL'), $('outR')], inLang: $('inLang'), earTest: $('earTest'), enVoice: $('enVoice'), hiVoice: $('hiVoice'), pace: $('pace'), mic: $('mic'),
     sides: [$('sideL'), $('sideR')], settings: $('settings'),
   };
   const openSettings = () => els.settings.classList.add('open');
@@ -38,23 +47,20 @@
   }
   els.enVoice.value = store.get('enVoice', 'shubh');
   els.hiVoice.value = store.get('hiVoice', 'priya');
-  els.enEar.value = store.get('enEar', '0');
+  // Output language per earbud (left, right). Older saved "English goes right" setting maps to the swap.
+  const oldEnEar = store.get('enEar', '0');
+  const defaults = oldEnEar === '1' ? ['hi-IN', 'en-IN'] : ['en-IN', 'hi-IN'];
+  els.outs.forEach((sel, i) => {
+    for (const [code, name] of LANGS) { const o = document.createElement('option'); o.value = code; o.textContent = name; sel.appendChild(o); }
+    const saved = store.get('out' + i, defaults[i]);
+    sel.value = MAYURA.has(saved) ? saved : defaults[i];
+    sel.onchange = () => store.set('out' + i, sel.value);
+  });
   els.pace.value = store.get('pace', '1.15');
   const savedKey = store.get('key', '');
   if (savedKey) els.key.value = savedKey;
-  // Each earbud column: input language above, output language below.
-  function earLabels() {
-    const enEar = Number(els.enEar.value);
-    els.sides.forEach((side, i) => {
-      const english = i === enEar;
-      side.querySelector('[data-role="in"]').textContent = english ? 'Hindi' : 'English';
-      side.querySelector('[data-role="out"]').textContent = english ? 'English' : 'Hindi';
-      side.classList.toggle('to-hi', !english);
-    });
-  }
-  function setActive(ear) { els.sides.forEach((s, i) => s.classList.toggle('active', i === ear)); }
-  earLabels();
-  els.enEar.onchange = () => { store.set('enEar', els.enEar.value); earLabels(); };
+  // ear: 0 left, 1 right, -2 both, -1 none
+  function setActive(ear) { els.sides.forEach((s, i) => s.classList.toggle('active', i === ear || ear === -2)); }
   els.enVoice.onchange = () => store.set('enVoice', els.enVoice.value);
   els.hiVoice.onchange = () => store.set('hiVoice', els.hiVoice.value);
   els.pace.onchange = () => store.set('pace', els.pace.value);
@@ -85,40 +91,34 @@
     return res.json();
   }
 
-  async function speechToEnglish(wav) {
-    const fd = new FormData();
-    fd.append('file', new Blob([wav], { type: 'audio/wav' }), 'speech.wav');
-    fd.append('model', 'saaras:v4');
-    fd.append('mode', 'translate');
-    fd.append('language_code', 'unknown');
-    const j = await call('/speech-to-text', { method: 'POST', body: fd });
-    return { english: (j.transcript || '').trim(), lang: j.language_code || null };
-  }
-
-  async function detectLanguage(wav) {
+  async function transcribe(wav) {
     const fd = new FormData();
     fd.append('file', new Blob([wav], { type: 'audio/wav' }), 'speech.wav');
     fd.append('model', 'saaras:v4');
     fd.append('mode', 'transcribe');
     fd.append('language_code', 'unknown');
     const j = await call('/speech-to-text', { method: 'POST', body: fd });
-    return (isHindiCode(j.language_code) || hasDevanagari(j.transcript)) ? 'hi-IN' : 'en-IN';
+    const text = (j.transcript || '').trim();
+    let lang = j.language_code || null;
+    if (!lang && text) lang = hasDevanagari(text) ? 'hi-IN' : 'en-IN';
+    return { text, lang };
   }
 
-  async function englishToHindi(text) {
-    const j = await call('/translate', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ input: text.slice(0, 1000), source_language_code: 'en-IN', target_language_code: 'hi-IN', model: 'mayura:v1', mode: 'modern-colloquial' }),
-    });
+  async function translate(text, from, to) {
+    const useMayura = MAYURA.has(from) && MAYURA.has(to);
+    const body = useMayura
+      ? { input: text.slice(0, 1000), source_language_code: from, target_language_code: to, model: 'mayura:v1', mode: 'modern-colloquial' }
+      : { input: text.slice(0, 2000), source_language_code: from, target_language_code: to, model: 'sarvam-translate:v1' };
+    const j = await call('/translate', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
     return (j.translated_text || '').trim();
   }
 
-  async function speak(text, lang) {
+  async function speak(text, lang, ear) {
     const j = await call('/text-to-speech', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         text: text.slice(0, 2500), language_code: lang, model: 'bulbul:v3',
-        speaker: lang === 'hi-IN' ? els.hiVoice.value : els.enVoice.value,
+        speaker: ear === 1 ? els.hiVoice.value : els.enVoice.value,
         pace: Number(els.pace.value), speech_sample_rate: 24000,
       }),
     });
@@ -133,7 +133,7 @@
     if (!apiKey()) { setStatus('Paste your key first.', true); return; }
     store.set('key', apiKey());
     setStatus('Testing the key with a short translation…');
-    try { const t = await englishToHindi('Hello, how are you?'); setStatus('Key works. "Hello, how are you?" → ' + t); }
+    try { const t = await translate('Hello, how are you?', 'en-IN', 'hi-IN'); setStatus('Key works. "Hello, how are you?" → ' + t); }
     catch (e) { setStatus(e.message, true); }
   };
 
@@ -266,7 +266,7 @@
     moreTimer = setTimeout(() => {
       if (state !== 'waitMore' || !pending) return;
       const p = pending; pending = null;
-      deliver(p.english, p.lang, p.wav);
+      deliver(p.text, p.lang);
     }, MORE_WAIT_MS);
   }
 
@@ -282,52 +282,70 @@
     setStatus('Translating…');
     const wav = framesToWav(audio);
     let r;
-    try { r = await speechToEnglish(wav); }
+    try { r = await transcribe(wav); }
     catch (e) { return fail(e); }
     if (!running) return;
-    if (!r.english) { pending = null; return resume(); }
+    if (!r.text) { pending = null; return resume(); }
     // Sounds unfinished? Wait up to 2 s for the speaker to carry on (once), unless we hit the 8 s cap.
     const continuation = !!pending;   // this audio already includes one wait for the rest
-    if (!capped && !continuation && !isComplete(r.english) && ms < CAP_MS - 1000) {
-      pending = { audio, ms, english: r.english, lang: r.lang, wav };
+    if (!capped && !continuation && !isCompleteIn(r.text, r.lang) && ms < CAP_MS - 1000) {
+      pending = { audio, ms, text: r.text, lang: r.lang };
       state = 'waitMore'; vad.reset(); preroll = [];
       setStatus('Waiting for the rest of the sentence…');
       armMoreTimer();
       return;
     }
     pending = null;
-    deliver(r.english, r.lang, wav);
+    deliver(r.text, r.lang);
   }
 
-  async function deliver(english, lang, wav) {
+  // Which earbuds get what: every earbud whose language differs from the spoken one gets a translation.
+  // Two earbuds set to the same language share one translation.
+  function plan(spoken) {
+    const groups = new Map();
+    els.outs.forEach((sel, ear) => {
+      const to = sel.value;
+      if (langBase(to) === langBase(spoken)) return;
+      if (!groups.has(to)) groups.set(to, []);
+      groups.get(to).push(ear);
+    });
+    return groups;
+  }
+
+  async function deliver(text, lang) {
     state = 'working';
+    els.inLang.textContent = 'Heard ' + langName(lang);
+    const groups = plan(lang);
+    if (groups.size === 0) {
+      setStatus('Both earbuds are set to ' + langName(lang) + ', so nothing to translate.');
+      return resume(true);
+    }
     setStatus('Translating…');
     try {
-      if (!lang) lang = await detectLanguage(wav);
-      const fromHindi = isHindiCode(lang);
-      const enEar = Number(els.enEar.value);
-      let outText, outLang, ear;
-      if (fromHindi) { outText = english; outLang = 'en-IN'; ear = enEar; }
-      else { outText = await englishToHindi(english); outLang = 'hi-IN'; ear = 1 - enEar; }
+      const jobs = [...groups].map(async ([to, ears]) => {
+        const out = await translate(text, lang, to);
+        const audio = await speak(out, to, ears[0]);
+        return { to, ears, out, audio };
+      });
+      const results = await Promise.all(jobs);
       if (!running) return;
-      els.caption.textContent = outText;
-      setActive(ear);
-      const audio = await speak(outText, outLang);
-      if (!running) return;
-      setStatus(fromHindi ? 'Speaking English…' : 'Speaking Hindi…');
-      await playInEar(audio, ear);
+      els.caption.textContent = results.map((r) => r.out).join('\n');
+      setActive(results.length === 1 && results[0].ears.length === 1 ? results[0].ears[0] : -2);
+      setStatus('Speaking ' + results.map((r) => langName(r.to)).join(' and ') + '…');
+      await Promise.all(results.map((r) => playInEar(r.audio, r.ears.length === 2 ? null : r.ears[0])));
       if (!running) return;
       setActive(-1);
       await tone(880, 150, null);               // "your turn" beep in both ears
+      await new Promise((res) => setTimeout(res, ECHO_GUARD_MS));
     } catch (e) { setActive(-1); return fail(e); }
     resume();
   }
 
-  function resume() {
+  function resume(keepStatus) {
     if (!running) return;
     resetCapture(); pending = null;
     state = 'listening';
-    setStatus('Listening…');
+    if (!keepStatus) setStatus('Listening…');
   }
 
   function fail(e) {
@@ -382,6 +400,7 @@
     els.go.classList.remove('on'); els.micIcon.classList.remove('hidden'); els.stopIcon.classList.add('hidden');
     els.ring.style.transform = ''; setActive(-1);
     setStatus('Tap the mic to start');
+    els.inLang.textContent = 'Auto-detect';
   }
 
   els.go.onclick = () => (running ? stop() : start());
