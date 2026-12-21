@@ -111,12 +111,26 @@
     seatOf(conn) { return this.seats.findIndex(s => s && s.kind === 'human' && s.conn === conn); }
 
     // A friend asks to join. Returns their seat or -1.
-    join(conn, name, peerId) {
+    join(conn, name, peerId, token) {
+      // Coming back (new tab, lost signal, reload): the saved token gives the same seat back.
+      token = typeof token === 'string' ? token.slice(0, 40) : '';
+      const back = token ? this.seats.findIndex(s => s && s.kind === 'human' && s.token === token) : -1;
+      if (back >= 0) {
+        const s = this.seats[back];
+        if (s.conn != null && s.conn !== conn && s.connected) this.o.drop && this.o.drop(s.conn);
+        Object.assign(s, { conn, peerId: String(peerId || '').slice(0, 64), connected: true, goneAt: 0 });
+        clearTimeout(s.freeT);
+        this.o.send(conn, { t: 'welcome', seat: back, token });
+        this.broadcastLobby();
+        if (this.started) this.pushView();
+        return back;
+      }
       if (this.started) { this.o.send(conn, { t: 'deny', reason: 'The game has already started.' }); return -1; }
       const i = this.seats.findIndex(s => s === null);
       if (i < 0) { this.o.send(conn, { t: 'deny', reason: 'This room is full.' }); return -1; }
-      this.seats[i] = { name: cleanName(name, 'Player ' + (i + 1)), kind: 'human', conn, peerId: String(peerId || '').slice(0, 64), connected: true, mic: 'none' };
-      this.o.send(conn, { t: 'welcome', seat: i });
+      const tok = Math.random().toString(36).slice(2) + Date.now().toString(36);
+      this.seats[i] = { name: cleanName(name, 'Player ' + (i + 1)), kind: 'human', conn, token: tok, peerId: String(peerId || '').slice(0, 64), connected: true, mic: 'none' };
+      this.o.send(conn, { t: 'welcome', seat: i, token: tok });
       this.broadcastLobby();
       return i;
     }
@@ -124,8 +138,10 @@
     leave(conn) {
       const i = this.seatOf(conn);
       if (i < 0) return;
-      if (!this.started) this.seats[i] = null;
-      else { this.seats[i].connected = false; this.seats[i].mic = 'none'; this.schedule(); }
+      const s = this.seats[i];
+      s.connected = false; s.mic = 'none'; s.goneAt = Date.now(); s.conn = null;
+      // Keep the seat for a while so they can come back; a waiting room frees it after 2 minutes.
+      if (!this.started) s.freeT = setTimeout(() => { if (this.seats[i] === s && !s.connected && !this.started) { this.seats[i] = null; this.broadcastLobby(); } }, 120000);
       this.broadcastLobby();
       if (this.started) this.pushView();
     }
@@ -182,7 +198,9 @@
     }
 
     // Bots, and friends who dropped out, play by themselves.
-    autoSeat(i) { const s = this.seats[i]; return s && (s.kind === 'bot' || s.connected === false); }
+    // Bots play by themselves. A friend who dropped out keeps the normal 10 seconds for 2 minutes, then plays automatically.
+    autoSeat(i) { const s = this.seats[i]; return !!s && (s.kind === 'bot' || (s.connected === false && Date.now() - (s.goneAt || 0) > 120000)); }
+    away(i) { const s = this.seats[i]; return !!s && (s.kind === 'bot' || s.connected === false); }
 
     schedule(extraWait) {
       clearTimeout(this.timer);
@@ -240,9 +258,11 @@
     // A message from a friend's device.
     handle(conn, msg) {
       if (!msg || typeof msg !== 'object') return;
-      if (msg.t === 'hello') return this.join(conn, msg.name, msg.peerId);
+      if (msg.t === 'hello') return this.join(conn, msg.name, msg.peerId, msg.token);
       const seat = this.seatOf(conn);
       if (seat < 0) return;
+      if (msg.t === 'quit') { const st = this.seats[seat]; this.leave(conn); if (this.started) { st.goneAt = 1; this.schedule(); } else { clearTimeout(st.freeT); this.seats[seat] = null; this.broadcastLobby(); } return; }
+      if (msg.t === 'sync') { if (this.g) this.pushView(); else this.o.send(conn, { t: 'lobby', lobby: this.lobby(seat) }); return; }
       if (msg.t === 'play' && msg.card && typeof msg.card === 'object') this.act(seat, { s: String(msg.card.s), r: Number(msg.card.r) });
       else if (msg.t === 'ask') this.ask(seat, Number(msg.target));
       else if (msg.t === 'answer') this.answer(seat, !!msg.give);
@@ -269,7 +289,7 @@
       this.pending = { from, to, stage: 'ask' };
       clearTimeout(this.timer); this.deadline = 0;
       clearTimeout(this.askTimer);
-      if (this.autoSeat(to)) this.askTimer = setTimeout(() => this.answer(to, true), 900);
+      if (this.away(to)) this.askTimer = setTimeout(() => this.answer(to, true), 900);
       else {
         if (to === 0) this.o.onAsk && this.o.onAsk(from);
         else this.o.send(this.seats[to].conn, { t: 'ask', from });
@@ -286,7 +306,7 @@
       if (!give || !L.canTake(g, p.from, p.to)) { this.pending = null; this.schedule(); this.emit({ type: 'decline', from: p.from, to: p.to }); return; }
       p.stage = 'confirm';
       const count = g.players[p.to].hand.length;
-      if (this.autoSeat(p.from)) {
+      if (this.away(p.from)) {
         // A bot takes a small hand, and sometimes a bigger one.
         const mine = g.players[p.from].hand.length;
         const take = count <= Math.max(4, mine / 2) || Math.random() < 0.3;
@@ -333,6 +353,24 @@
 
     pushView() { if (this.g) this.emit({ type: 'sync' }); }
 
+    // Everything needed to carry on after a reload (no connections, no timers).
+    snapshot() {
+      const g = this.g ? Object.assign({}, this.g, { rand: undefined, log: (this.g.log || []).slice(-30) }) : null;
+      return {
+        v: 1, at: Date.now(), code: this.code, cap: this.cap, rules: this.rules, speed: this.speed, matchLen: this.matchLen,
+        match: this.match, games: this.games, seed: this.seed, g,
+        seats: this.seats.map(s => s ? { name: s.name, kind: s.kind, token: s.token, mic: 'none', connected: s.kind !== 'human' } : null)
+      };
+    }
+    restore(snap) {
+      Object.assign(this, { code: snap.code, cap: snap.cap, rules: snap.rules, speed: snap.speed, matchLen: snap.matchLen, match: snap.match, games: (snap.games || 0) + 1, seed: snap.seed });
+      this.seats = snap.seats.map(s => s ? Object.assign({}, s, s.kind === 'human' ? { connected: false, goneAt: Date.now(), conn: null } : {}) : null);
+      this.seats[0].connected = true;
+      if (snap.g) { this.g = snap.g; this.g.rand = L.rng((snap.seed || 1) + (snap.g.hand || 0) * 7919); }
+      this.broadcastLobby();
+      if (this.g) { this.schedule(); this.emit({ type: 'sync' }); }
+    }
+
     close() {
       clearTimeout(this.timer);
       this.seats.forEach(s => { if (s && s.kind === 'human' && s.connected) this.o.send(s.conn, { t: 'bye', reason: 'The host closed the room.' }); });
@@ -342,7 +380,9 @@
   class Client {
     /* opts: { send(msg), onLobby(lobby), onEvent(ev, view), onClosed(reason), onWelcome(seat) } */
     constructor(opts) { this.o = opts; this.seat = -1; }
-    hello(name, peerId) { this.o.send({ t: 'hello', name, peerId }); }
+    hello(name, peerId, token) { this.o.send({ t: 'hello', name, peerId, token }); }
+    sync() { this.o.send({ t: 'sync' }); }
+    quit() { this.o.send({ t: 'quit' }); }
     play(card) { this.o.send({ t: 'play', card: { s: card.s, r: card.r } }); }
     ask(target) { this.o.send({ t: 'ask', target }); }
     answer(give) { this.o.send({ t: 'answer', give: !!give }); }
@@ -351,7 +391,7 @@
     mic(state) { this.o.send({ t: 'mic', state }); }
     handle(msg) {
       if (!msg || typeof msg !== 'object') return;
-      if (msg.t === 'welcome') { this.seat = msg.seat; this.o.onWelcome && this.o.onWelcome(msg.seat); }
+      if (msg.t === 'welcome') { this.seat = msg.seat; this.o.onWelcome && this.o.onWelcome(msg.seat, msg.token); }
       else if (msg.t === 'ask') this.o.onAsk && this.o.onAsk(Number(msg.from));
       else if (msg.t === 'confirm') this.o.onConfirm && this.o.onConfirm(Number(msg.to), Number(msg.count));
       else if (msg.t === 'lobby') this.o.onLobby && this.o.onLobby(msg.lobby);

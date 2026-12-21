@@ -102,8 +102,9 @@ $('soloGo').addEventListener('click', () => {
 });
 // The auto play timer waits while a window or the menu is open on the host's own turn.
 function localBusy(seat) { return seat === 0 && (!!document.querySelector('dialog[open]') || !$('menu').hidden); }
-function startSolo() {
+function startSolo(snap) {
   leaveAll();
+  if (!snap) forgetGame();
   actx();
   ui.mode = 'solo';
   ui.host = new R.Host({
@@ -112,6 +113,7 @@ function startSolo() {
   });
   resetTable();
   show('sGame');
+  if (snap) { try { ui.host.restore(snap); return; } catch (e) { forgetGame(); } }
   if (!store.seenHelp) { store.seenHelp = true; save(); $('dHow').showModal(); }
   ui.host.start();
 }
@@ -143,12 +145,14 @@ $('bCreate').addEventListener('click', () => {
   $('dCreate').showModal();
 });
 $('createCancel').addEventListener('click', () => $('dCreate').close());
-$('createGo').addEventListener('click', () => { $('dCreate').close(); store.cap = ui.cap; store.len = ui.len; save(); createRoom(0); });
+$('createGo').addEventListener('click', () => { $('dCreate').close(); store.cap = ui.cap; store.len = ui.len; save(); forgetGame(); createRoom(0); });
 
-function createRoom(tries) {
+// snap: a saved room to reopen after a reload, with the same code so friends reconnect.
+function createRoom(tries, snap) {
   leaveAll();
   actx();
-  const code = newCode();
+  const code = snap ? snap.code : newCode();
+  if (snap) netNote('Reopening room ' + code + '\u2026');
   $('bCreate').disabled = true; $('bCreate').textContent = 'Creating room…';
   peer = new Peer(PREFIX + code.toLowerCase());
   peer.on('open', () => {
@@ -157,12 +161,18 @@ function createRoom(tries) {
     ui.host = new R.Host({
       name: myName(), cap: ui.cap, code, online: true, speed: 1, matchLen: ui.len, rules: { freeChoice: false, immediateCut: true },
       send: (id, msg) => { const c = conns[id]; if (c && c.open) try { c.send(msg); } catch (e) {} },
-      onLobby: lobby => { ui.lobby = lobby; renderLobby(); voice.sync(); },
+      drop: id => { const c = conns[id]; if (c) try { c.close(); } catch (e) {} },
+      onLobby: lobby => { ui.lobby = lobby; renderLobby(); voice.sync(); saveGame(); },
       onEvent: onEvent, onAsk: from => askPrompt(from), onConfirm: takePrompt, isBusy: localBusy
     });
-    ui.host.broadcastLobby();
-    show('sLobby');
+    netNote('');
     history.replaceState(null, '', '#room-' + code);
+    if (snap) {
+      resetTable();
+      try { ui.host.restore(snap); } catch (e) { forgetGame(); }
+      if (!ui.host.started) show('sLobby'); else show('sGame');
+    } else { ui.host.broadcastLobby(); show('sLobby'); }
+    micOnByDefault();
   });
   peer.on('connection', conn => {
     const id = conn.connectionId;
@@ -173,7 +183,10 @@ function createRoom(tries) {
   });
   peer.on('call', call => voice.answer(call));
   peer.on('error', err => {
+    // After a reload the old copy of the room can take a few seconds to clear from the server.
+    if (err.type === 'unavailable-id' && snap && tries < 30) { const p = peer; peer = null; try { p.destroy(); } catch (e) {} setTimeout(() => createRoom(tries + 1, snap), 2000); return; }
     if (err.type === 'unavailable-id' && tries < 3) return createRoom(tries + 1);
+    if (ui.mode === 'host' && ui.host) return;
     $('bCreate').disabled = false; $('bCreate').textContent = 'Create a room';
     if (ui.mode !== 'host') { homeError(peerError(err)); show('sHome'); }
   });
@@ -187,33 +200,92 @@ function joinRoom() {
   const code = $('joinCode').value.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
   if (code.length < 4) { homeError('Type the 4-letter room code first.'); return; }
   if (!onlineOK) { homeError('Playing with friends needs the game opened as its own website.'); return; }
+  const seat = loadJSON(SEAT_KEY);
+  connectRoom(code, seat && seat.code === code ? seat.token : '');
+}
+// Join a room. With a saved token the host gives back the same seat (after a reload or a lost signal).
+function connectRoom(code, token) {
   leaveAll();
   actx();
-  $('bJoin').disabled = true; $('bJoin').textContent = '…';
+  $('bJoin').disabled = true; $('bJoin').textContent = '\u2026';
+  if (token) netNote('Rejoining room ' + code + '\u2026');
   peer = new Peer();
   const done = () => { $('bJoin').disabled = false; $('bJoin').textContent = 'Join'; };
   peer.on('open', id => {
-    ui.mode = 'client';
+    if (ui.mode === 'client' && ui.client) { if (ui.rejoining) tryRejoin(); return; }
+    ui.mode = 'client'; ui.code = code; ui.token = token || '';
     ui.client = new R.Client({
       send: msg => { if (hostConn && hostConn.open) try { hostConn.send(msg); } catch (e) {} },
-      onWelcome: () => { done(); show('sLobby'); history.replaceState(null, '', '#room-' + code); },
-      onLobby: lobby => { ui.lobby = lobby; if (!lobby.started) { show('sLobby'); renderLobby(); } else if (ui.view) renderGame(); voice.sync(); },
+      onWelcome: (seat, tok) => {
+        done(); ui.rejoining = 0; rejoinSince = 0; clearTimeout(ui.rejoinT); netNote('');
+        if (tok) { ui.token = tok; saveJSON(SEAT_KEY, { code, token: tok, at: Date.now() }); }
+        if (!ui.lobby || !ui.lobby.started) show('sLobby');
+        history.replaceState(null, '', '#room-' + code);
+        micOnByDefault();
+      },
+      onLobby: lobby => {
+        ui.lobby = lobby;
+        const s0 = loadJSON(SEAT_KEY); if (s0 && s0.code === code) { s0.at = Date.now(); saveJSON(SEAT_KEY, s0); }
+        if (!lobby.started) { show('sLobby'); renderLobby(); } else if (ui.view) renderGame();
+        voice.sync();
+      },
       onEvent: onEvent, onAsk: from => askPrompt(from), onConfirm: takePrompt,
-      onClosed: reason => { done(); backHome(reason); }
+      onClosed: reason => { done(); ui.mode = null; forgetGame(); backHome(reason); }
     });
-    hostConn = peer.connect(PREFIX + code.toLowerCase(), { reliable: true });
-    hostConn.on('open', () => ui.client.hello(myName(), id));
-    hostConn.on('data', msg => ui.client && ui.client.handle(msg));
-    hostConn.on('close', () => { if (ui.mode === 'client') backHome('You were disconnected from the room.'); });
+    openHostConn();
   });
   peer.on('call', call => voice.answer(call));
-  peer.on('error', err => { done(); if (ui.mode === 'client' && ui.lobby) toast(peerError(err)); else backHome(peerError(err)); });
+  peer.on('disconnected', () => { if (peer && !peer.destroyed) try { peer.reconnect(); } catch (e) {} });
+  peer.on('error', err => {
+    if (ui.mode === 'client' && ui.client && (ui.rejoining || ui.lobby)) { if (!ui.rejoining) lostHost(); return; }
+    // Coming back to a room whose host is still reconnecting: keep trying for 3 minutes.
+    if (token && err && err.type !== 'browser-incompatible') {
+      rejoinSince = rejoinSince || Date.now();
+      if (Date.now() - rejoinSince < 180000) { netNote('Rejoining room ' + code + '\u2026'); retryT = setTimeout(() => connectRoom(code, token), 3000); return; }
+    }
+    rejoinSince = 0;
+    done(); netNote('');
+    if (err && err.type === 'peer-unavailable') saveJSON(SEAT_KEY, null);
+    backHome(peerError(err));
+  });
+}
+function openHostConn() {
+  if (!peer || peer.destroyed || !ui.client) return;
+  const c = peer.connect(PREFIX + ui.code.toLowerCase(), { reliable: true });
+  hostConn = c;
+  c.on('open', () => { if (hostConn === c && ui.client) ui.client.hello(myName(), peer.id, ui.token); });
+  c.on('data', msg => { if (hostConn === c && ui.client) ui.client.handle(msg); });
+  c.on('close', () => { if (hostConn === c && ui.mode === 'client') lostHost(); });
+  c.on('error', () => {});
+}
+// Lost the host (tab in the background, phone locked, weak signal): keep trying for 3 minutes.
+function lostHost() {
+  if (ui.mode !== 'client') return;
+  if (!ui.rejoining) { ui.rejoining = Date.now(); netNote('Reconnecting\u2026'); }
+  tryRejoin();
+}
+let rejoinSince = 0, retryT = 0;
+function tryRejoin() {
+  if (ui.mode !== 'client' || !ui.rejoining) return;
+  if (!peer || peer.destroyed) { rejoinSince = ui.rejoining; connectRoom(ui.code, ui.token); return; }
+  if (Date.now() - ui.rejoining > 180000) { ui.rejoining = 0; netNote(''); backHome('Lost the connection to the room. Join again with the code.'); return; }
+  if (peer && peer.disconnected && !peer.destroyed) { try { peer.reconnect(); } catch (e) {} }
+  else if (peer && !peer.destroyed && (!hostConn || !hostConn.open)) openHostConn();
+  clearTimeout(ui.rejoinT);
+  ui.rejoinT = setTimeout(tryRejoin, document.hidden ? 8000 : 3000);
+}
+function micOnByDefault() {
+  if (ui.micAsked || voice.stream) return;
+  ui.micAsked = true;
+  if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) voice.start();
 }
 
 function leaveAll() {
+  clearTimeout(retryT);
   voice.stop();
   if (ui.host) { try { ui.host.close(); } catch (e) {} clearTimeout(ui.host.timer); }
-  ui.host = null; ui.client = null; ui.mode = null; ui.lobby = null; ui.view = null;
+  ui.host = null; ui.client = null; ui.mode = null; ui.lobby = null; ui.view = null; ui.micAsked = false;
+  ui.rejoining = 0; clearTimeout(ui.rejoinT); netNote('');
   ui.queue = []; ui.animating = false;
   hostConn = null;
   if (peer) { const p = peer; peer = null; setTimeout(() => { try { p.destroy(); } catch (e) {} }, 300); }
@@ -335,7 +407,7 @@ const voice = {
       const talk = Math.sqrt(sum / l.buf.length) > 7 && !(id === 'me' && !this.on) && !(id !== 'me' && this.silenced(id));
       if (talk !== l.talk) { l.talk = talk; changed = true; }
     }
-    if (changed) repaintSeats();
+    if (changed) paintTalk();
   },
   talking(seat) {
     if (ui.lobby && seat === ui.lobby.you) return !!(this.levels.me && this.levels.me.talk);
@@ -405,8 +477,38 @@ $('voiceList').addEventListener('click', e => {
 $('voiceClose').addEventListener('click', () => $('dVoice').close());
 
 /* ---------------- Table: events from the game ---------------- */
+/* ---------------- Staying in the game: save, reconnect, resume ---------------- */
+const SAVE_KEY = 'ladh-game', SEAT_KEY = 'ladh-seat';
+function loadJSON(k) { try { return JSON.parse(localStorage.getItem(k) || 'null'); } catch (e) { return null; } }
+function saveJSON(k, v) { try { if (v == null) localStorage.removeItem(k); else localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }
+let saveT = 0;
+// The phone running the game (practice, or the room host) keeps a copy so a reload carries on.
+function saveGame(now) {
+  if (!ui.host || (ui.mode !== 'solo' && ui.mode !== 'host')) return;
+  clearTimeout(saveT);
+  const go = () => { if (ui.host) saveJSON(SAVE_KEY, { mode: ui.mode, snap: ui.host.snapshot() }); };
+  if (now) go(); else saveT = setTimeout(go, 400);
+}
+function forgetGame() { clearTimeout(saveT); saveJSON(SAVE_KEY, null); saveJSON(SEAT_KEY, null); }
+function netNote(text) {
+  let n = $('netNote');
+  if (!n) { n = document.createElement('div'); n.id = 'netNote'; n.className = 'netnote'; n.setAttribute('role', 'status'); $('app').appendChild(n); }
+  n.textContent = text || ''; n.hidden = !text;
+}
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) { saveGame(true); return; }
+  // Back on the page: make sure we're still connected, and catch up.
+  if (peer && peer.disconnected && !peer.destroyed) try { peer.reconnect(); } catch (e) {}
+  if (ui.mode === 'client') {
+    if (!hostConn || !hostConn.open) lostHost();
+    else if (ui.client) ui.client.sync();
+  }
+});
+addEventListener('pagehide', () => saveGame(true));
+
 function onEvent(ev, view) {
   if (ev && ev.type === 'react') { showReact(ev.p, ev.e); return; }
+  saveGame();
   ui.queue.push({ ev, view, t: Date.now() }); pump();
 }
 
@@ -444,7 +546,7 @@ setInterval(() => {
   el.classList.toggle('soon', left <= 3);
 }, 250);
 
-function resetTable() { ui.rankSeen = new Set(); ui.asking = false; ui.shown = []; ui.banner = null; ui.badges = {}; ui.queue = []; ui.animating = false; ui.view = null; $('over').hidden = true; }
+function resetTable() { ui.meParts = null; ui.rankSeen = new Set(); ui.asking = false; ui.shown = []; ui.banner = null; ui.badges = {}; ui.queue = []; ui.animating = false; ui.view = null; $('over').hidden = true; }
 
 function seatEl(i) { return ui.view && i === ui.view.me ? $('me') : document.querySelector('.seat[data-seat="' + i + '"]'); }
 const reduced = () => !Element.prototype.animate || (window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches);
@@ -458,6 +560,7 @@ async function pump() {
   ui.autoAt = view.autoIn ? t + view.autoIn : 0;
   try {
     if (ev.type === 'deal' || ev.type === 'sync' || !ui.view) {
+      if (ev.type === 'sync' && $('sGame').hidden && view) show('sGame');
       if (ev.type === 'deal') { ui.rankSeen = new Set(); ui.asking = false; ui.shown = []; ui.badges = {}; $('over').hidden = true; show('sGame'); }
       ui.view = view; ui.shown = view.trick.slice(); ui.sent = false;
       renderGame();
@@ -649,24 +752,32 @@ function renderGame() {
   repaintSeats(); renderCenter(); renderMe(); renderDock(); renderOver();
 }
 
+// Set markup only when it changed (saves layout work on every event).
+function setHTML(el, html) { if (el._h !== html || !el.firstChild && html) { el.innerHTML = html; el._h = html; } }
+// Speaking rings change many times a second, so they only flip a class.
+function paintTalk() {
+  const v = ui.view; if (!v) { if (!$('sLobby').hidden) renderLobby(); return; }
+  document.querySelectorAll('#seatsEl .seat').forEach(b => { const a = b.querySelector('.av'); if (a) a.classList.toggle('talk', voice.talking(+b.dataset.seat)); });
+  const meAv = $('me').querySelector('.mebar .av'); if (meAv) meAv.classList.toggle('talk', voice.talking(v.me));
+}
 function repaintSeats() {
   const v = ui.view; if (!v) { if (!$('sLobby').hidden) renderLobby(); return; }
   // Players who have finished leave the table and move to the ranked list on the side.
   const others = []; for (let k = 1; k < v.n; k++) { const i = (v.me + k) % v.n; if (!v.players[i].out || (v.over && i === v.loser)) others.push(i); }
   renderRanks(v);
-  $('seatsEl').innerHTML = others.map((i, j) => {
+  setHTML($('seatsEl'), others.map((i, j) => {
     const p = v.players[i], turn = !v.over && v.current === i && !ui.banner;
     const b = ui.badges[i];
     const lob = ui.lobby && ui.lobby.seats[i];
     const mic = ui.mode === 'solo' ? '' : micIcon(lob ? lob.mic : p.mic, voice.mutedSeat(i));
     const canAsk = v.canAsk && !p.out && p.count > 0 && !ui.asking;
     const status = p.out ? '<span class="cnt safe">Safe</span>' : p.count > 0 ? '<span class="backs3" aria-hidden="true"><i></i><i></i><i></i></span>' : '';
-    const gone = !p.connected && p.kind === 'human' ? ' (left)' : '';
+    const gone = !p.connected && p.kind === 'human' ? ' (away)' : '';
     return '<button class="seat' + (p.out ? ' out' : '') + (canAsk ? ' askable' : '') + '" data-seat="' + i + '" aria-label="' + esc(p.name + (p.out ? ', safe' : '')) + '">' +
       badgeHTML(b) +
       '<span class="av' + (turn ? ' turn' : '') + (voice.talking(i) ? ' talk' : '') + '" style="background:' + p.color + '">' + initial(p.name) + mic + '</span>' +
       '<span class="nm">' + esc(p.name.replace(' (bot)', '')) + gone + '</span>' + status + (canAsk ? '<span class="askchip">Ask</span>' : '') + '</button>';
-  }).join('');
+  }).join(''));
   const meBadge = $('me').querySelector('.badge'); if (meBadge) meBadge.remove();
   const mb = ui.badges[v.me]; if (mb) $('me').insertAdjacentHTML('afterbegin', badgeHTML(mb));
   const meAv = $('me').querySelector('.av'); if (meAv) meAv.classList.toggle('talk', voice.talking(v.me));
@@ -674,13 +785,13 @@ function repaintSeats() {
 function renderRanks(v) {
   const done = (v.finished || []).slice();
   ui.rankSeen = ui.rankSeen || new Set();
-  $('ranks').innerHTML = done.map((i, k) => {
+  setHTML($('ranks'), done.map((i, k) => {
     const p = v.players[i], lob = ui.lobby && ui.lobby.seats[i];
     const mic = ui.mode === 'solo' ? '' : micIcon(lob ? lob.mic : p.mic, i !== v.me && voice.mutedSeat(i));
     const fresh = !ui.rankSeen.has(i);
     const nm = i === v.me ? 'You' : p.name.replace(' (bot)', '');
     return '<button type="button" class="rk' + (fresh ? ' new' : '') + '" data-rk="' + i + '" aria-label="Rank ' + (k + 1) + ', ' + esc(nm) + '"><b>' + (k + 1) + '</b><span>' + esc(nm) + '</span>' + mic + '</button>';
-  }).join('');
+  }).join(''));
   done.forEach(i => ui.rankSeen.add(i));
 }
 $('ranks').addEventListener('click', e => {
@@ -747,16 +858,26 @@ function renderMe() {
     (online ? '<button type="button" class="rx vb" data-mv="mic"></button>' : '') +
     (v.over ? '' : '<span class="rxset" role="group" aria-label="Send a reaction">' + REACTS.map((em, i) => '<button type="button" class="rx" data-rx="' + i + '" aria-label="React ' + em + '">' + em + '</button>').join('') + '</span>') +
     (online ? '<button type="button" class="rx vb" data-mv="spk"></button>' : '') + '</div>';
-  $('me').innerHTML = reacts +
+  const parts = [reacts || '<div class="reacts" hidden></div>',
     '<div class="mebar"><span class="av" style="background:' + p.color + ';width:30px;height:30px;font-size:14px">' + initial(p.name) + '</span>' +
-    (p.out ? '' : '<span class="cnt"><i></i>' + v.hand.length + '</span>') + '<span class="turnline' + (go ? ' go' : '') + '">' + line + '</span></div>' +
-    '<div class="hand' + (go ? ' active' : '') + '" role="group" aria-label="Your cards">' + rows.map(r => '<div class="hrow">' + r.join('') + '</div>').join('') + '</div>';
-  const mb = ui.badges[v.me]; if (mb) $('me').insertAdjacentHTML('afterbegin', badgeHTML(mb));
-  fitHand();
+    (p.out ? '' : '<span class="cnt"><i></i>' + v.hand.length + '</span>') + '<span class="turnline' + (go ? ' go' : '') + '">' + line + '</span></div>',
+    '<div class="hand' + (go ? ' active' : '') + '" role="group" aria-label="Your cards">' + rows.map(r => '<div class="hrow">' + r.join('') + '</div>').join('') + '</div>'];
+  // Only redraw the parts that changed, so cards don't flicker and a drag in progress isn't broken.
+  const me = $('me'), prev = ui.meParts;
+  const kids = ['reacts', 'mebar', 'hand'].map(c => [...me.children].find(k => k.classList.contains(c)));
+  let handNew = false;
+  if (!prev || kids.some(k => !k)) { me.innerHTML = parts.join(''); handNew = true; }
+  else parts.forEach((h, k) => { if (h !== prev[k]) { kids[k].outerHTML = h; if (k === 2) handNew = true; } });
+  ui.meParts = parts;
+  [...me.children].forEach(k => { if (k.classList.contains('badge')) k.remove(); });
+  const mb = ui.badges[v.me]; if (mb) me.insertAdjacentHTML('afterbegin', badgeHTML(mb));
+  if (handNew) {
+    fitHand();
+    me.querySelectorAll('.card').forEach(b => {
+      if (!b.classList.contains('ok')) { b.setAttribute('aria-disabled', 'true'); b.tabIndex = -1; }
+    });
+  }
   paintVoiceButtons();
-  $('me').querySelectorAll('.card').forEach(b => {
-    if (!b.classList.contains('ok')) { b.setAttribute('aria-disabled', 'true'); b.tabIndex = -1; }
-  });
 }
 function fitHand() {
   const box = $('me').querySelector('.hand'); if (!box) return;
@@ -854,9 +975,9 @@ const ICON = {
 const svg = (name, extra) => '<svg viewBox="0 0 24 24" aria-hidden="true">' + ICON[name] + (extra || '') + '</svg>';
 
 function renderDock() {
-  $('topBtns').innerHTML =
+  setHTML($('topBtns'),
     '<button data-dock="score" aria-label="Scorecard">' + svg('score') + '</button>' +
-    '<button data-dock="more" aria-label="More options" aria-haspopup="true">' + svg('more') + '</button>';
+    '<button data-dock="more" aria-label="More options" aria-haspopup="true">' + svg('more') + '</button>');
   paintVoiceButtons();
 }
 function openMenu() {
@@ -943,13 +1064,18 @@ $('scoreBack').addEventListener('click', () => $('dScore').close());
 // Back: leave the game, after a check while a match is running.
 $('bBack').addEventListener('click', () => {
   const v = ui.view;
-  if (!v || (v.over && (!v.match || v.match.done))) { backHome(''); return; }
+  if (!v || (v.over && (!v.match || v.match.done))) { if (ui.mode === 'client' && ui.client) ui.client.quit(); forgetGame(); backHome(''); return; }
   $('leaveTxt').textContent = ui.mode === 'solo' ? 'The score for this match will be lost.'
     : ui.mode === 'host' ? 'The room will close for everyone.' : 'You\u2019ll leave the room, and a bot will play your cards.';
   $('dLeave').showModal();
 });
 $('leaveStay').addEventListener('click', () => $('dLeave').close());
-$('leaveGo').addEventListener('click', () => { $('dLeave').close(); backHome(''); });
+$('leaveGo').addEventListener('click', () => {
+  $('dLeave').close();
+  if (ui.mode === 'client' && ui.client) ui.client.quit();
+  forgetGame();
+  if (ui.mode === 'client') setTimeout(() => backHome(''), 150); else backHome('');
+});
 
 /* ---------------- Asking for a whole hand ---------------- */
 let askTarget = -1, askT = 0;
@@ -1014,4 +1140,18 @@ $('dpile').addEventListener('click', () => $('bPile').click());
 document.querySelectorAll('dialog').forEach(d => d.addEventListener('click', e => { if (e.target === d) d.close(); }));
 
 show('sHome');
+
+// Opening the page again carries on where you were: a practice game, your room as host, or your seat in a friend's room.
+(function resume() {
+  const saved = loadJSON(SAVE_KEY);
+  const fresh = saved && saved.snap && Date.now() - (saved.snap.at || 0) < 6 * 3600e3;
+  const finished = fresh && saved.snap.g && saved.snap.g.over && (!saved.snap.match || saved.snap.match.done);
+  if (fresh && !finished && saved.mode === 'solo' && saved.snap.g) { startSolo(saved.snap); return; }
+  if (fresh && saved.mode === 'host' && onlineOK) { createRoom(0, saved.snap); return; }
+  const seat = loadJSON(SEAT_KEY);
+  if (seat && seat.code && seat.token && onlineOK && Date.now() - (seat.at || 0) < 3 * 3600e3 && (!hashCode || hashCode.toUpperCase() === seat.code)) {
+    $('joinCode').value = seat.code;
+    connectRoom(seat.code, seat.token);
+  }
+})();
 }
